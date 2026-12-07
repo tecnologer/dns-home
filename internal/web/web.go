@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -32,6 +33,7 @@ import (
 var assets embed.FS
 
 const (
+	probeTimeout      = time.Second
 	minPasswordLen    = 12
 	maxPasswordLen    = 1024
 	maxBodyBytes      = 64 << 10
@@ -401,8 +403,8 @@ func (web *Web) logout(writer http.ResponseWriter, req *http.Request) {
 // be unsaved values after an error, in which case Failed is set and its editor starts open.
 type deviceRow struct {
 	Path, Name, Target, Icon, Resolved string
-	Apps                               []appRow // saved web apps, for the header
-	Rows                               []appRow // web app rows the form shows
+	Apps                               []appRow // saved services, for the header
+	Rows                               []appRow // service rows the form shows
 	// IconKind is SavedIcon's, for the header; IconLabel and PickKind name Icon, the picker's choice.
 	SavedTarget, SavedIcon, IconKind, Initial string
 	IconLabel, PickKind                       string
@@ -411,11 +413,43 @@ type deviceRow struct {
 	Icons                                     []iconOption // picker choices
 }
 
-// appRow is one web app row of a device form. Host and Resolved are only set for a saved web
-// app: Host is its name without the domain, and Resolved is the address and port the proxy
-// forwards to, "" while the device is offline.
+// appRow is one service row of a device form. Protocol is as submitted, checked only by
+// store.NewDevice. Host, Resolved and Up are only set for a saved
+// service: Host is its name without the domain, Resolved is the device's address and the
+// service's port, "" while the device is offline, and Up is whether that port accepts connections.
 type appRow struct {
 	Name, Port, Host, Resolved string
+	Protocol                   store.Protocol
+	Up                         bool
+}
+
+// protocolOption is one choice of a service row's type select.
+type protocolOption struct {
+	Value, Label string
+	Selected     bool
+}
+
+// Protocols returns the type select's choices, with app's protocol selected.
+func (app appRow) Protocols() []protocolOption {
+	opts := make([]protocolOption, 0, len(store.Protocols()))
+	for _, proto := range store.Protocols() {
+		opts = append(opts, protocolOption{Value: string(proto), Label: proto.Label(), Selected: proto == app.Protocol})
+	}
+
+	return opts
+}
+
+// URL is the link that opens a saved service in a browser, or "" when a browser can't.
+func (app appRow) URL() string {
+	if app.Protocol == store.ProtoHTTP {
+		return "http://" + app.Host
+	}
+
+	if app.Protocol == store.ProtoHTTPS {
+		return "https://" + net.JoinHostPort(app.Host, app.Port)
+	}
+
+	return ""
 }
 
 // deviceInput is a submitted device form, shown again after an error.
@@ -425,11 +459,11 @@ type deviceInput struct {
 	Rows                        []appRow
 }
 
-func (web *Web) devicesGet(writer http.ResponseWriter, _ *http.Request) {
-	web.renderDevices(writer, http.StatusOK, "", deviceInput{})
+func (web *Web) devicesGet(writer http.ResponseWriter, req *http.Request) {
+	web.renderDevices(req.Context(), writer, http.StatusOK, "", deviceInput{})
 }
 
-func (web *Web) renderDevices(writer http.ResponseWriter, status int, errMsg string, submitted deviceInput) {
+func (web *Web) renderDevices(ctx context.Context, writer http.ResponseWriter, status int, errMsg string, submitted deviceInput) {
 	state := web.store.Snapshot()
 
 	rows := make([]deviceRow, 0, len(state.Devices))
@@ -447,7 +481,10 @@ func (web *Web) renderDevices(writer http.ResponseWriter, status int, errMsg str
 		}
 
 		for _, svc := range dev.Services {
-			app := appRow{Name: svc.Name, Port: strconv.Itoa(int(svc.Port)), Host: dev.ServiceHost(svc) + "." + state.Domain}
+			app := appRow{
+				Name: svc.Name, Port: strconv.Itoa(int(svc.Port)), Protocol: svc.Protocol,
+				Host: dev.ServiceHost(svc) + "." + state.Domain,
+			}
 			if online {
 				app.Resolved = netip.AddrPortFrom(addr, svc.Port).String()
 			}
@@ -463,6 +500,8 @@ func (web *Web) renderDevices(writer http.ResponseWriter, status int, errMsg str
 
 		rows = append(rows, row)
 	}
+
+	probeServices(ctx, rows)
 
 	web.render(writer, status, "devices.html", map[string]any{
 		"Title": "Devices", "Nav": true, "Error": errMsg, "Domain": state.Domain, "Devices": rows,
@@ -482,7 +521,73 @@ func newDeviceRow(dev store.Device) deviceRow {
 	return row
 }
 
-// FormRows is what the web apps editor shows: Rows plus a blank row, so one can be added without JS.
+// probeServices sets Up on each saved service whose port accepts a TCP connection. A TCP
+// connect works whatever the protocol (HTTP, SFTP, MQTT…), though it can't see UDP-only
+// services. Probes run in parallel, so the page waits at most probeTimeout.
+func probeServices(ctx context.Context, rows []deviceRow) {
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+
+	var (
+		wait   sync.WaitGroup
+		dialer net.Dialer
+	)
+
+	for rowIdx := range rows {
+		for appIdx := range rows[rowIdx].Apps {
+			app := &rows[rowIdx].Apps[appIdx]
+			if app.Resolved == "" {
+				continue
+			}
+
+			wait.Go(func() {
+				conn, err := dialer.DialContext(ctx, "tcp", app.Resolved)
+				if err == nil {
+					app.Up = true
+					_ = conn.Close()
+				}
+			})
+		}
+	}
+
+	wait.Wait()
+}
+
+// Text describes the saved device as plain text, for copying.
+func (row deviceRow) Text(domain string) string {
+	var text strings.Builder
+
+	fmt.Fprintf(&text, "Name: %s (%s.%s)\n%s\n", row.Path, row.Path, domain, row.addrLine())
+
+	if len(row.Apps) > 0 {
+		text.WriteString("Services:\n")
+	}
+
+	for _, app := range row.Apps {
+		where := app.URL()
+		if where == "" {
+			where = net.JoinHostPort(app.Host, app.Port)
+		}
+
+		fmt.Fprintf(&text, "   - %s >> %s:%s (%s)\n", app.Protocol.Label(), app.Name, app.Port, where)
+	}
+
+	return text.String()
+}
+
+// addrLine is Text's address line: a MAC device's current IP too while it's online.
+func (row deviceRow) addrLine() string {
+	switch {
+	case !row.IsMAC:
+		return "IP: " + row.SavedTarget
+	case row.Resolved == "":
+		return "MAC: " + row.SavedTarget + " (offline)"
+	default:
+		return "MAC/IP: " + row.SavedTarget + " / " + row.Resolved
+	}
+}
+
+// FormRows is what the services editor shows: Rows plus a blank row, so one can be added without JS.
 func (row deviceRow) FormRows() []appRow {
 	return append(slices.Clone(row.Rows), appRow{})
 }
@@ -536,7 +641,7 @@ func (web *Web) saveDevice(writer http.ResponseWriter, req *http.Request, oldNam
 	}
 
 	if err != nil {
-		web.renderDevices(writer, http.StatusBadRequest, err.Error(), submitted)
+		web.renderDevices(req.Context(), writer, http.StatusBadRequest, err.Error(), submitted)
 
 		return
 	}
@@ -544,14 +649,22 @@ func (web *Web) saveDevice(writer http.ResponseWriter, req *http.Request, oldNam
 	http.Redirect(writer, req, "/", http.StatusSeeOther)
 }
 
-// submittedRows returns the form's web app rows (svc_name and svc_port pairs), skipping blank ones.
+// submittedRows returns the form's service rows (svc_name, svc_port and svc_kind), skipping
+// blank ones. svc_kind is optional, for API clients that predate it.
 func submittedRows(form url.Values) []appRow {
-	names, ports := form["svc_name"], form["svc_port"]
+	names, ports, kinds := form["svc_name"], form["svc_port"], form["svc_kind"]
 
 	var rows []appRow
 
 	for idx := range min(len(names), len(ports)) {
-		row := appRow{Name: strings.TrimSpace(names[idx]), Port: strings.TrimSpace(ports[idx])}
+		row := appRow{
+			Name: strings.TrimSpace(names[idx]),
+			Port: strings.TrimSpace(ports[idx]),
+		}
+		if idx < len(kinds) {
+			row.Protocol = store.Protocol(kinds[idx])
+		}
+
 		if row.Name != "" || row.Port != "" {
 			rows = append(rows, row)
 		}
@@ -560,7 +673,7 @@ func submittedRows(form url.Values) []appRow {
 	return rows
 }
 
-// servicesText adapts the web app rows to store.NewDevice's "NAME PORT" lines, after any
+// servicesText adapts the service rows to store.NewDevice's "NAME PORT [PROTOCOL]" lines, after any
 // lines sent in the services field, which API clients may still use.
 func servicesText(legacy string, rows []appRow) (string, error) {
 	lines := []string{legacy}
@@ -568,14 +681,21 @@ func servicesText(legacy string, rows []appRow) (string, error) {
 	for _, row := range rows {
 		switch {
 		case row.Name == "":
-			return "", fmt.Errorf("the web app on port %s needs a name", row.Port)
+			return "", fmt.Errorf("the service on port %s needs a name", row.Port)
 		case row.Port == "":
-			return "", fmt.Errorf("web app %q needs a port", row.Name)
+			return "", fmt.Errorf("service %q needs a port", row.Name)
 		case strings.ContainsAny(row.Name+row.Port, " \t:\r\n"):
-			return "", fmt.Errorf("web app name %q must be letters, digits or hyphens", row.Name)
+			return "", fmt.Errorf("service name %q must be letters, digits or hyphens", row.Name)
+		case strings.ContainsAny(string(row.Protocol), " \t:\r\n"):
+			return "", fmt.Errorf("service %q has an invalid protocol", row.Name)
 		}
 
-		lines = append(lines, row.Name+" "+row.Port)
+		line := row.Name + " " + row.Port
+		if row.Protocol != store.ProtoHTTP {
+			line += " " + string(row.Protocol)
+		}
+
+		lines = append(lines, line)
 	}
 
 	return strings.Join(lines, "\n"), nil
@@ -609,8 +729,8 @@ func putDevice(state *store.State, dev store.Device, oldName string) error {
 	return nil
 }
 
-// checkServiceNames rejects dev if one of its web apps has another device's name, or if its
-// own name is a web app of another device. The device at index skip is the one dev replaces.
+// checkServiceNames rejects dev if one of its services has another device's name, or if its
+// own name is a service of another device. The device at index skip is the one dev replaces.
 func checkServiceNames(state *store.State, dev store.Device, skip int) error {
 	for idx, other := range state.Devices {
 		if idx == skip {
@@ -619,13 +739,13 @@ func checkServiceNames(state *store.State, dev store.Device, skip int) error {
 
 		for _, svc := range dev.Services {
 			if dev.ServiceHost(svc) == other.Name {
-				return fmt.Errorf("web app %q has the same name as the device %q", svc.Name, other.Name)
+				return fmt.Errorf("service %q has the same name as the device %q", svc.Name, other.Name)
 			}
 		}
 
 		for _, svc := range other.Services {
 			if other.ServiceHost(svc) == dev.Name {
-				return fmt.Errorf("%q is already a web app of %q", dev.Name, other.Name)
+				return fmt.Errorf("%q is already a service of %q", dev.Name, other.Name)
 			}
 		}
 	}
@@ -643,7 +763,7 @@ func (web *Web) deviceDelete(writer http.ResponseWriter, req *http.Request) {
 		return nil
 	})
 	if err != nil {
-		web.renderDevices(writer, http.StatusInternalServerError, err.Error(), deviceInput{})
+		web.renderDevices(req.Context(), writer, http.StatusInternalServerError, err.Error(), deviceInput{})
 		return
 	}
 

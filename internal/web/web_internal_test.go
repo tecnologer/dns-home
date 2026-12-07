@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -190,17 +191,17 @@ func TestWebDeviceServicesRejects(t *testing.T) {
 		{
 			name:     "service_port_out_of_range",
 			form:     url.Values{"name": {"k1c"}, "target": {"192.168.1.40"}, "svc_name": {"moonraker"}, "svc_port": {"70000"}},
-			wantBody: "web app moonraker: ",
+			wantBody: "service moonraker: ",
 		},
 		{
 			name:     "service_named_like_device",
 			form:     url.Values{"name": {"k1c"}, "target": {"192.168.1.40"}, "services": {"web 80"}},
-			wantBody: "web app &#34;web&#34; has the same name as the device &#34;web.k1c&#34;",
+			wantBody: "service &#34;web&#34; has the same name as the device &#34;web.k1c&#34;",
 		},
 		{
 			name:     "device_named_like_service",
 			form:     url.Values{"name": {"admin.laptop"}, "target": {"192.168.1.40"}},
-			wantBody: "&#34;admin.laptop&#34; is already a web app of &#34;laptop&#34;",
+			wantBody: "&#34;admin.laptop&#34; is already a service of &#34;laptop&#34;",
 		},
 	}
 
@@ -235,29 +236,35 @@ func TestServicesText(t *testing.T) {
 			legacy: "admin 8443",
 			rows: []appRow{
 				{Name: "moonraker", Port: "7125"},
+				{Name: "ssh", Port: "22", Protocol: "ssh"},
 			},
-			want: "admin 8443\nmoonraker 7125",
+			want: "admin 8443\nmoonraker 7125\nssh 22 ssh",
+		},
+		{
+			name:    "protocol_with_newline",
+			rows:    []appRow{{Name: "ssh", Port: "22", Protocol: "ssh\nevil 1"}},
+			wantErr: `service "ssh" has an invalid protocol`,
 		},
 		{
 			name: "missing_port",
 			rows: []appRow{
 				{Name: "moonraker"},
 			},
-			wantErr: `web app "moonraker" needs a port`,
+			wantErr: `service "moonraker" needs a port`,
 		},
 		{
 			name: "missing_name",
 			rows: []appRow{
 				{Port: "7125"},
 			},
-			wantErr: "the web app on port 7125 needs a name",
+			wantErr: "the service on port 7125 needs a name",
 		},
 		{
 			name: "name_with_space",
 			rows: []appRow{
 				{Name: "moon raker", Port: "7125"},
 			},
-			wantErr: `web app name "moon raker" must be letters, digits or hyphens`,
+			wantErr: `service name "moon raker" must be letters, digits or hyphens`,
 		},
 	}
 
@@ -277,6 +284,52 @@ func TestServicesText(t *testing.T) {
 	}
 }
 
+func TestDeviceRowText(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		row  deviceRow
+		want string
+	}{
+		{
+			name: "fixed_ip_without_services",
+			row:  deviceRow{Path: "nas", SavedTarget: "192.168.1.5", Resolved: "192.168.1.5"},
+			want: "Name: nas (nas.home.arpa)\nIP: 192.168.1.5\n",
+		},
+		{
+			name: "online_mac_with_services",
+			row: deviceRow{
+				Path: "k1c", SavedTarget: "aa:bb:cc:dd:ee:ff", Resolved: "192.168.1.20", IsMAC: true,
+				Apps: []appRow{
+					{Name: "moonraker", Port: "7125", Host: "moonraker.k1c.home.arpa"},
+					{Name: "panel", Port: "8443", Host: "panel.k1c.home.arpa", Protocol: store.ProtoHTTPS},
+					{Name: "ssh", Port: "22", Host: "ssh.k1c.home.arpa", Protocol: "ssh"},
+				},
+			},
+			want: "Name: k1c (k1c.home.arpa)\n" +
+				"MAC/IP: aa:bb:cc:dd:ee:ff / 192.168.1.20\n" +
+				"Services:\n" +
+				"   - HTTP >> moonraker:7125 (http://moonraker.k1c.home.arpa)\n" +
+				"   - HTTPS >> panel:8443 (https://panel.k1c.home.arpa:8443)\n" +
+				"   - SSH >> ssh:22 (ssh.k1c.home.arpa:22)\n",
+		},
+		{
+			name: "offline_mac",
+			row:  deviceRow{Path: "phone", SavedTarget: "aa:bb:cc:dd:ee:01", IsMAC: true},
+			want: "Name: phone (phone.home.arpa)\nMAC: aa:bb:cc:dd:ee:01 (offline)\n",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, test.want, test.row.Text("home.arpa"))
+		})
+	}
+}
+
 func TestWebDevicesLifecycle(t *testing.T) {
 	t.Parallel()
 
@@ -287,16 +340,28 @@ func TestWebDevicesLifecycle(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Contains(t, body, `value="aa:bb:cc:dd:ee:ff"`)
 
+	upPort, downPort := listeningPort(t), closedPort(t)
+
 	resp, body = web.post("/devices/laptop", url.Values{
-		"name": {"laptop"}, "target": {"192.168.1.30"},
-		"svc_name": {"moonraker", "fluidd", ""}, "svc_port": {"7125", "4408", ""},
+		"name": {"laptop"}, "target": {"127.0.0.1"},
+		"svc_name": {"fluidd", "ssh", "panel", ""},
+		"svc_port": {upPort, downPort, downPort, ""},
+		"svc_kind": {"", "ssh", "https", ""},
 	})
 	require.Equal(t, http.StatusOK, resp.StatusCode)
-	assert.Contains(t, body, `value="192.168.1.30"`)
+	assert.Contains(t, body, `value="127.0.0.1"`)
 	assert.Contains(t, body, `name="svc_name" value="fluidd"`)
-	assert.Contains(t, body, `name="svc_port" value="4408"`)
+	assert.Contains(t, body, `name="svc_port" value="`+upPort+`"`)
 	assert.Contains(t, body, `href="http://fluidd.laptop.home.arpa"`)
-	assert.Contains(t, body, "<code>192.168.1.30:4408</code>")
+	assert.Contains(t, body, "<code>127.0.0.1:"+upPort+"</code> <span class=\"pill on\">Up</span>")
+	// A direct service gets no proxy link, keeps its type, and shows Down when its port is closed.
+	assert.NotContains(t, body, `href="http://ssh.laptop.home.arpa"`)
+	assert.Contains(t, body, "<code>ssh.laptop.home.arpa:"+downPort+"</code>")
+	assert.Contains(t, body, `<option value="ssh" selected>SSH</option>`)
+	// An HTTPS service skips the proxy too, but the browser can still open it on its port.
+	assert.Contains(t, body, `href="https://panel.laptop.home.arpa:`+downPort+`"`)
+	assert.Contains(t, body, "data-copy=\"Name: laptop (laptop.home.arpa)\nIP: 127.0.0.1\nServices:\n   - HTTP &gt;&gt; fluidd:"+upPort)
+	assert.Contains(t, body, "<code>127.0.0.1:"+downPort+"</code> <span class=\"pill off\"")
 	// Enter submits a form through its first submit button, so delete must
 	// live in its own form, not as a formaction inside the edit form.
 	assert.NotContains(t, body, "formaction")
@@ -652,6 +717,34 @@ func (web *webClient) do(req *http.Request) (*http.Response, string) {
 	require.NoError(web.t, err)
 
 	return resp, string(body)
+}
+
+// listeningPort returns the port of a TCP listener that stays open until the test ends.
+func listeningPort(t *testing.T) string {
+	t.Helper()
+
+	lis, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = lis.Close() })
+
+	_, port, err := net.SplitHostPort(lis.Addr().String())
+	require.NoError(t, err)
+
+	return port
+}
+
+// closedPort returns a port that nothing listens on: one that was free a moment ago.
+func closedPort(t *testing.T) string {
+	t.Helper()
+
+	lis, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	_, port, err := net.SplitHostPort(lis.Addr().String())
+	require.NoError(t, err)
+	require.NoError(t, lis.Close())
+
+	return port
 }
 
 func setupSecret(t *testing.T, body string) string {

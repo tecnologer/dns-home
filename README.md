@@ -74,21 +74,34 @@ On the **Devices** page, give each device a name and a target:
 
 Each device then resolves as `NAME.home.arpa` and as plain `NAME`. You can change the domain under **Settings**.
 
-Names can have several parts, such as `moonraker.k1c`. Use this to name the web apps running on a device.
+Names can have several parts, such as `moonraker.k1c`.
 
-#### Web apps on a port
+#### Services on a port
 
-DNS only maps names to IP addresses, never to ports. To make a name open a specific port, fill in the **Port** field. For example, for the Moonraker API on a Creality K1C printer:
+DNS only maps names to IP addresses, never to ports. To give a port on a device its own name, add it under **Services** when you edit the device. For example, on a Creality K1C printer called `k1c`:
 
-| Name | Target | Port |
+| Name | Port | Type |
 | --- | --- | --- |
-| `k1c` | `aa:bb:cc:dd:ee:ff` | |
-| `moonraker.k1c` | `aa:bb:cc:dd:ee:ff` | `7125` |
+| `moonraker` | `7125` | HTTP |
+| `ssh` | `22` | SSH |
 
-`http://moonraker.k1c.home.arpa` then opens the printer's port 7125. A name with a port resolves to dns-home itself, and dns-home's proxy on port 80 forwards each request to the device's current IP and that port. Websockets work through it.
+- **HTTP** (the default): `http://moonraker.k1c.home.arpa` opens the printer's port 7125. The name resolves to dns-home itself, and dns-home's proxy on port 80 forwards each request to the device's current IP and that port. Websockets work through it.
+- **Any other type** (HTTPS, SSH, SFTP, FTP, SMB, RDP, VNC, MQTT, RTSP, MySQL, PostgreSQL, Redis, Telnet, or **Other** for anything not listed): `ssh.k1c.home.arpa` resolves straight to the device, so the client must still give the port, as in `ssh -p 22 ssh.k1c.home.arpa`. An HTTPS service gets a link with its port, like `https://panel.k1c.home.arpa:8443`.
+
+Each service shows **Up** when its port accepts a TCP connection and **Down** when it doesn't. The check can't see UDP-only services.
+
+The copy button next to each device's arrow puts the device on the clipboard as plain text:
+
+```
+Name: k1c (k1c.home.arpa)
+MAC/IP: aa:bb:cc:dd:ee:ff / 192.168.1.20
+Services:
+   - HTTP >> moonraker:7125 (http://moonraker.k1c.home.arpa)
+   - SSH >> ssh:22 (ssh.k1c.home.arpa:22)
+```
 
 The proxy has some limits:
-- **HTTP only.** It doesn't handle HTTPS, SSH or any other protocol.
+- **HTTP only.** It doesn't handle HTTPS; give an HTTPS service the **HTTPS** type and it skips the proxy.
 - **Requests come from dns-home's IP.** Apps that allow clients by IP see the requests coming from the dns-home machine, not from your device. Moonraker is one of these: add the dns-home machine's IP to `trusted_clients` in `moonraker.conf`.
 
 ### 3. Point your network at the Pi
@@ -195,7 +208,7 @@ sudo systemctl start dns-home
 | 53/udp, 53/tcp | DNS |
 | 8443/tcp | web UI (HTTPS) |
 | 8080/tcp | redirects to HTTPS (optional) |
-| 80/tcp | proxy for [web apps on a port](#web-apps-on-a-port) (optional) |
+| 80/tcp | proxy for [web services](#services-on-a-port) (optional) |
 
 Port 53 can't change, because that's the port routers and clients ask for DNS on. The web ports can:
 
@@ -203,10 +216,10 @@ Port 53 can't change, because that's the port routers and clients ask for DNS on
 sudo dns-home install --https-addr :9443   # different web UI port
 sudo dns-home install --http-addr :8081    # different redirect port
 sudo dns-home install --http-addr=         # no redirect at all
-sudo dns-home install --proxy-addr=        # no web app proxy (port 80 stays free)
+sudo dns-home install --proxy-addr=        # no web service proxy (port 80 stays free)
 ```
 
-Moving the proxy off port 80 (`--proxy-addr :8000`) also works, but then every web app URL needs that port, as in `http://moonraker.k1c.home.arpa:8000`.
+Moving the proxy off port 80 (`--proxy-addr :8000`) also works, but then every web service URL needs that port, as in `http://moonraker.k1c.home.arpa:8000`.
 
 If port 80 is taken when the service starts, for example after an update, the proxy logs an error and DNS keeps working.
 

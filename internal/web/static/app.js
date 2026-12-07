@@ -31,6 +31,28 @@
       mark();
     }
 
+    // Copy: the header button copies the device as text and says so in a toast. Without JS it stays hidden.
+    const toast = document.createElement("div");
+    toast.className = "toast";
+    toast.setAttribute("role", "status");
+    document.body.append(toast);
+    let toastTimer;
+    for (const btn of document.querySelectorAll(".device .copy")) {
+      btn.hidden = false;
+      btn.addEventListener("click", async (event) => {
+        event.preventDefault(); // inside <summary>: don't open the editor
+        try {
+          await navigator.clipboard.writeText(btn.dataset.copy);
+          toast.textContent = "Device copied";
+        } catch {
+          toast.textContent = "Couldn't copy: the browser blocked the clipboard";
+        }
+        toast.classList.add("show");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toast.classList.remove("show"), 2000);
+      });
+    }
+
     // Device filter: hides rows whose text doesn't contain the query.
     const filter = document.querySelector("#filter");
     if (filter) {
@@ -139,10 +161,10 @@
       }
     });
 
-    // Web app rows: Remove drops a row, Add web app appends a blank one.
+    // Service rows: Remove drops a row, Add service appends a blank one.
     const blank = rows.lastElementChild.cloneNode(true);
     const addBtn = form.querySelector(".add-app");
-    // With JS, Add web app replaces the trailing blank row the server sends for no-JS use.
+    // With JS, Add service replaces the trailing blank row the server sends for no-JS use.
     const unhide = () => {
       if (rows.children.length > 1) rows.lastElementChild.remove();
       for (const btn of rows.querySelectorAll(".remove")) btn.hidden = false;

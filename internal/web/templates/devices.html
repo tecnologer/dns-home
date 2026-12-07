@@ -24,10 +24,10 @@
         {{template "avatar" .}}
         <span class="who">
           <span class="title"><strong>{{.Path}}</strong>{{if .IsMAC}}{{if .Resolved}}<span class="pill on">Online</span>{{else}}<span class="pill off" title="This MAC address hasn't been seen on the network recently">Offline</span>{{end}}{{end}}</span>
-          <span class="fqdn">{{.Path}}.{{$.Domain}}{{with .Apps}} · {{len .}} web app{{if ne (len .) 1}}s{{end}}{{end}}</span>
+          <span class="fqdn">{{.Path}}.{{$.Domain}}{{with .Apps}} · {{len .}} service{{if ne (len .) 1}}s{{end}}{{end}}</span>
         </span>
         <span class="net">{{if .IsMAC}}{{with .Resolved}}<code>{{.}}</code>{{end}}<code class="mac">{{.SavedTarget}}</code>{{else}}<code>{{.SavedTarget}}</code><span class="mode">Fixed IP</span>{{end}}</span>
-        <span class="toggle"><span class="sr">Edit</span><svg class="i chevron"><use href="/static/icons.svg#ui-chevron"/></svg></span>
+        <span class="actions"><button type="button" class="btn ghost copy" data-copy="{{.Text $.Domain}}" title="Copy as text" hidden><svg class="i"><use href="/static/icons.svg#ui-copy"/></svg><span class="sr">Copy {{.Path}} as text</span></button><span class="toggle"><span class="sr">Edit</span><svg class="i chevron"><use href="/static/icons.svg#ui-chevron"/></svg></span></span>
       </summary>
       <form method="post" action="/devices/{{.Path}}" enctype="multipart/form-data" class="panel">
         {{template "device-form" .}}
