@@ -1,0 +1,44 @@
+version: 2
+
+project_name: dns-home
+
+before:
+  hooks:
+    - go test ./...
+
+builds:
+  - main: ./cmd/dns-home
+    binary: dns-home
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Tag }}
+    targets:
+      - linux_arm64
+      - linux_arm_6 # GOARM=6 runs on every 32-bit Pi, including Zero and 1
+      - linux_amd64
+      # not tested: serve only, no install/update
+      - darwin_arm64
+      - darwin_amd64
+      - windows_amd64
+
+# Raw binaries named dns-home-<os>-<arch>[.exe]: `update` and install.sh download them by that name.
+archives:
+  - formats: [binary]
+    name_template: "{{ .ProjectName }}-{{ .Os }}-{{ .Arch }}"
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+# `update` verifies checksums.txt.sig against releasePublicKey.
+signs:
+  - artifacts: checksum
+    cmd: go
+    args: ["run", "./cmd/sign", "sign", "${artifact}"]
+    signature: "${artifact}.sig"
+
+changelog:
+  use: github-native
