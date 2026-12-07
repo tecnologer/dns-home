@@ -1,0 +1,46 @@
+{{template "top" .}}
+<div class="page-head"><div><h1>Settings</h1></div></div>
+
+<form method="post" action="/settings" class="card">
+  <h2>DNS</h2>
+  <p class="hint">How devices are named and where every other lookup goes.</p>
+  <div class="fields">
+    <label>Local domain
+      <input name="domain" value="{{.Domain}}" required spellcheck="false">
+      <small>Devices answer as <code>NAME.{{.Domain}}</code>. <code>home.arpa</code> is reserved for home networks.</small>
+    </label>
+    <label>Upstream DNS servers
+      <input name="upstreams" value="{{.Upstreams}}" required spellcheck="false">
+      <small>Comma separated, e.g. <code>1.1.1.1, 8.8.8.8</code>. Used for every name that isn't a device.</small>
+    </label>
+  </div>
+  <div class="form-actions"><button class="btn primary">Save DNS settings</button></div>
+</form>
+
+<form method="post" action="/settings/password" class="card">
+  <h2>Change password</h2>
+  <p class="hint">Every other session is signed out afterwards.</p>
+  <div class="fields two">
+    <label>Current password
+      <input type="password" name="current" autocomplete="current-password" required>
+    </label>
+    <label>Authenticator code
+      <input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required placeholder="123456">
+    </label>
+    <label>New password
+      <input type="password" name="password" autocomplete="new-password" minlength="12" required>
+      <small>At least 12 characters.</small>
+    </label>
+    <label>Repeat new password
+      <input type="password" name="confirm" autocomplete="new-password" minlength="12" required>
+    </label>
+  </div>
+  <div class="form-actions"><button class="btn primary">Change password</button></div>
+</form>
+
+<section class="card">
+  <h2>About</h2>
+  <p>Running <code>{{.Version}}</code>.{{if not .Latest}} <span class="pill on">Up to date</span>{{end}}</p>
+  {{with .Latest}}<p class="alert ok">Version <code>{{.}}</code> is available. On the Pi, run <code>sudo dns-home update</code>.</p>{{end}}
+</section>
+{{template "bottom"}}

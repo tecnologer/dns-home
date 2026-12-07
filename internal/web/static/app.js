@@ -1,0 +1,179 @@
+// Progressive enhancement only: every page works without this file.
+(() => {
+  const root = document.documentElement;
+
+  // Theme: "light", "dark" or absent (follow the OS). Runs before first paint (blocking <script> in <head>).
+  const saved = localStorage.getItem("theme");
+  if (saved === "light" || saved === "dark") root.dataset.theme = saved;
+
+  document.addEventListener("DOMContentLoaded", () => {
+    const switcher = document.querySelector(".theme");
+    if (switcher) {
+      const mark = () => {
+        const current = root.dataset.theme || "system";
+        for (const btn of switcher.querySelectorAll("button")) {
+          btn.setAttribute("aria-pressed", String(btn.value === current));
+        }
+      };
+      switcher.hidden = false;
+      switcher.addEventListener("click", (event) => {
+        const btn = event.target.closest("button");
+        if (!btn) return;
+        if (btn.value === "system") {
+          delete root.dataset.theme;
+          localStorage.removeItem("theme");
+        } else {
+          root.dataset.theme = btn.value;
+          localStorage.setItem("theme", btn.value);
+        }
+        mark();
+      });
+      mark();
+    }
+
+    // Device filter: hides rows whose text doesn't contain the query.
+    const filter = document.querySelector("#filter");
+    if (filter) {
+      const rows = document.querySelectorAll(".device");
+      const empty = document.querySelector("#no-match");
+      filter.closest(".search").hidden = false;
+      filter.addEventListener("input", () => {
+        const query = filter.value.trim().toLowerCase();
+        let shown = 0;
+        for (const row of rows) {
+          const match = row.dataset.search.includes(query);
+          row.hidden = !match;
+          if (match) shown++;
+        }
+        empty.hidden = shown > 0;
+      });
+    }
+
+    for (const identity of document.querySelectorAll(".identity")) deviceForm(identity.closest("form"));
+
+    // Close an open icon popover on outside click or Escape.
+    document.addEventListener("click", (event) => {
+      for (const pick of document.querySelectorAll(".iconpick[open]")) {
+        if (!pick.contains(event.target)) pick.open = false;
+      }
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      for (const pick of document.querySelectorAll(".iconpick[open]")) {
+        pick.open = false;
+        pick.querySelector("summary").focus();
+      }
+    });
+  });
+
+  // hue mirrors the server's: FNV-1a of the name's UTF-8 bytes, modulo 8.
+  const hue = (name) => {
+    let sum = 0x811c9dc5;
+    for (const byte of new TextEncoder().encode(name)) sum = Math.imul(sum ^ byte, 0x01000193) >>> 0;
+    return sum % 8;
+  };
+
+  // deviceForm wires one add/edit form: the icon picker, the web app rows and Cancel.
+  function deviceForm(form) {
+    const pick = form.querySelector(".iconpick");
+    const current = pick.querySelector(".current");
+    const file = pick.querySelector("input[name=icon_file]");
+    const name = form.querySelector("input[name=name]");
+    const rows = form.querySelector(".app-rows");
+    const saved = { current: current.innerHTML, rows: rows.innerHTML };
+    const close = () => {
+      pick.open = false;
+      pick.querySelector("summary").focus();
+    };
+
+    // The square shows the checked tile, or the chosen upload (as a data: URL; the CSP blocks blob:).
+    const show = () => {
+      if (file.files[0]) {
+        const reader = new FileReader();
+        reader.onload = () => current.replaceChildren(Object.assign(document.createElement("img"), { className: "face", src: reader.result, alt: "" }));
+        reader.readAsDataURL(file.files[0]);
+        return;
+      }
+      const checked = pick.querySelector("input[type=radio]:checked");
+      if (checked) current.replaceChildren(checked.nextElementSibling.cloneNode(true));
+    };
+    pick.addEventListener("change", (event) => {
+      if (event.target === file) {
+        if (!file.files[0]) return;
+        for (const radio of pick.querySelectorAll("input[type=radio]")) radio.checked = false;
+        close();
+      } else {
+        file.value = "";
+      }
+      show();
+    });
+    // Arrow keys move through the radios and preview; a click, Space or Enter picks and closes.
+    pick.addEventListener("click", (event) => {
+      if (event.detail > 0 && event.target.matches(".choice input")) close();
+    });
+    pick.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && event.target.matches(".choice input")) {
+        event.preventDefault(); // Enter on a radio would submit the form
+        close();
+      }
+    });
+    pick.addEventListener("keyup", (event) => {
+      if (event.key === " " && event.target.matches(".choice input")) close();
+    });
+
+    // The automatic tile follows the name as it's typed: its initial, or a generic device while empty.
+    const placeholder = () => {
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("class", "i");
+      const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+      use.setAttribute("href", "/static/icons.svg#desktop");
+      svg.append(use);
+      return [svg, Object.assign(document.createElement("span"), { className: "cap", textContent: "Choose icon" })];
+    };
+    name.addEventListener("input", () => {
+      const value = name.value.trim().toLowerCase();
+      for (const face of form.querySelectorAll(".face.auto")) {
+        face.className = value ? `face auto hue-${hue(value)}` : "face auto empty";
+        if (value) face.textContent = [...value][0].toUpperCase();
+        else face.replaceChildren(...placeholder());
+      }
+    });
+
+    // Web app rows: Remove drops a row, Add web app appends a blank one.
+    const blank = rows.lastElementChild.cloneNode(true);
+    const addBtn = form.querySelector(".add-app");
+    // With JS, Add web app replaces the trailing blank row the server sends for no-JS use.
+    const unhide = () => {
+      if (rows.children.length > 1) rows.lastElementChild.remove();
+      for (const btn of rows.querySelectorAll(".remove")) btn.hidden = false;
+    };
+    unhide();
+    addBtn.hidden = false;
+    addBtn.addEventListener("click", () => {
+      const row = blank.cloneNode(true);
+      rows.append(row);
+      row.querySelector(".remove").hidden = false;
+      row.querySelector("input").focus();
+    });
+    rows.addEventListener("click", (event) => {
+      const btn = event.target.closest(".remove");
+      if (!btn) return;
+      btn.closest(".app-row").remove();
+      addBtn.focus();
+    });
+
+    // Cancel discards the changes and collapses the card, without reloading.
+    form.querySelector(".cancel").addEventListener("click", (event) => {
+      event.preventDefault();
+      form.reset();
+      name.dispatchEvent(new Event("input"));
+      current.innerHTML = saved.current;
+      rows.innerHTML = saved.rows;
+      unhide();
+      for (const open of form.querySelectorAll("details[open]")) open.open = false;
+      const card = form.closest("details");
+      card.open = false;
+      card.querySelector("summary").focus();
+    });
+  }
+})();

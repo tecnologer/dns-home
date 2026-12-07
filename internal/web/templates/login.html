@@ -1,0 +1,14 @@
+{{template "top" .}}
+<form method="post" action="/login" class="card narrow">
+  <img class="logo" src="/static/logo.svg" alt="" width="48" height="48">
+  <h1>Sign in to dns-home</h1>
+  <label>Password
+    <input type="password" name="password" autocomplete="current-password" required autofocus>
+  </label>
+  <label>Authenticator code
+    <input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required placeholder="123456">
+    <small>The 6-digit code from your authenticator app.</small>
+  </label>
+  <button class="btn primary block">Sign in</button>
+</form>
+{{template "bottom"}}

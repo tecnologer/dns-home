@@ -1,0 +1,83 @@
+{{define "top"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>DNS-Home: {{.Title}}</title>
+<link rel="icon" href="/static/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/app.js"></script>
+</head>
+<body>
+{{if .Nav}}<header class="topbar">
+  <a class="brand" href="/"><img src="/static/logo.svg" alt="DNS-Home" width="28" height="28"></a>
+  <nav aria-label="Main">
+    <a href="/"{{if eq .Title "Devices"}} aria-current="page"{{end}}>Devices</a>
+    <a href="/settings"{{if eq .Title "Settings"}} aria-current="page"{{end}}>Settings</a>
+  </nav>
+  <div class="theme" role="group" aria-label="Theme" hidden>
+    <button type="button" value="system" title="Match system"><svg class="i"><use href="/static/icons.svg#ui-auto"/></svg><span class="sr">System</span></button>
+    <button type="button" value="light" title="Light"><svg class="i"><use href="/static/icons.svg#ui-sun"/></svg><span class="sr">Light</span></button>
+    <button type="button" value="dark" title="Dark"><svg class="i"><use href="/static/icons.svg#ui-moon"/></svg><span class="sr">Dark</span></button>
+  </div>
+  <form method="post" action="/logout"><button class="btn ghost"><svg class="i"><use href="/static/icons.svg#ui-logout"/></svg>Log out</button></form>
+</header>{{end}}
+<main{{if not .Nav}} class="center"{{end}}>
+{{with .Error}}<p class="alert error" role="alert">{{.}}</p>{{end}}
+{{with .Msg}}<p class="alert ok" role="status">{{.}}</p>{{end}}
+{{end}}
+
+{{define "bottom"}}</main>
+</body>
+</html>{{end}}
+
+{{define "avatar"}}{{if eq .IconKind "upload"}}<img class="avatar" src="/icons/{{.SavedIcon}}" alt="" width="48" height="48">{{else if eq .IconKind "builtin"}}<span class="avatar"><svg class="i"><use href="/static/icons.svg#{{.SavedIcon}}"/></svg></span>{{else}}<span class="avatar hue-{{.Hue}}">{{.Initial}}</span>{{end}}{{end}}
+
+{{define "pick-face"}}{{if eq .PickKind "upload"}}<img class="face" src="/icons/{{.Icon}}" alt="">{{else if eq .PickKind "builtin"}}<span class="face"><svg class="i"><use href="/static/icons.svg#{{.Icon}}"/></svg></span>{{else}}{{template "auto-face" .}}{{end}}{{end}}
+
+{{define "auto-face"}}<span class="face auto{{if .Name}} hue-{{.Hue}}{{else}} empty{{end}}">{{if .Name}}{{.Initial}}{{else}}<svg class="i"><use href="/static/icons.svg#desktop"/></svg><span class="cap">Choose icon</span>{{end}}</span>{{end}}
+
+{{define "device-form"}}
+<div class="identity">
+  <details class="iconpick">
+    <summary class="iconbtn" title="Change icon">
+      <span class="current">{{template "pick-face" .}}</span>
+      <span class="sr">Icon: {{.IconLabel}}. Change icon</span>
+      <svg class="i corner"><use href="/static/icons.svg#ui-chevron"/></svg>
+    </summary>
+    <fieldset class="menu">
+      <legend class="sr">Icon</legend>
+      <div class="tiles">
+        <label class="choice" title="Automatic: the name's first letter"><input type="radio" name="icon" value=""{{if eq .Icon ""}} checked{{end}}>{{template "auto-face" .}}<span class="sr">Automatic, the name's first letter</span></label>
+        {{if eq .IconKind "upload"}}<label class="choice" title="Current image"><input type="radio" name="icon" value="{{.SavedIcon}}"{{if eq .Icon .SavedIcon}} checked{{end}}><img class="face" src="/icons/{{.SavedIcon}}" alt=""><span class="sr">Current image</span></label>{{end}}
+        {{$icon := .Icon}}{{range .Icons}}<label class="choice" title="{{.Label}}"><input type="radio" name="icon" value="{{.Name}}"{{if eq $icon .Name}} checked{{end}}><span class="face"><svg class="i"><use href="/static/icons.svg#{{.Name}}"/></svg></span><span class="sr">{{.Label}}</span></label>
+        {{end}}
+      </div>
+      <label class="upload" title="PNG, JPEG or GIF, up to 2 MB"><input type="file" name="icon_file" accept="image/png,image/jpeg,image/gif"><svg class="i"><use href="/static/icons.svg#ui-upload"/></svg>Upload image…</label>
+    </fieldset>
+  </details>
+  <label class="f-name">Name
+    <input name="name" value="{{.Name}}" placeholder="laptop" required autocomplete="off" spellcheck="false">
+  </label>
+  <label class="f-target">IP or MAC address
+    <input name="target" value="{{.Target}}" placeholder="192.168.1.20 or aa:bb:cc:dd:ee:ff" required autocomplete="off" spellcheck="false" aria-describedby="help-{{.Path}}">
+  </label>
+  <small class="f-help" id="help-{{.Path}}">A MAC follows the device when its IP changes.</small>
+</div>
+<fieldset class="apps">
+  <legend>Web apps <span class="opt">optional</span></legend>
+  <div class="app-head" aria-hidden="true"><span>Name</span><span>Port</span></div>
+  <div class="app-rows">
+    {{range .FormRows}}<div class="app-row">
+      <input name="svc_name" value="{{.Name}}" placeholder="moonraker" aria-label="Web app name" pattern="[A-Za-z0-9]+(-+[A-Za-z0-9]+)*" title="Letters, digits or hyphens" autocomplete="off" spellcheck="false">
+      <input name="svc_port" value="{{.Port}}" placeholder="7125" aria-label="Port" type="number" min="1" max="65535" inputmode="numeric">
+      <button type="button" class="btn ghost remove" title="Remove web app" hidden><svg class="i"><use href="/static/icons.svg#ui-trash"/></svg><span class="sr">Remove web app</span></button>
+      {{if .Host}}<p class="app-url"><a href="http://{{.Host}}" target="_blank" rel="noopener">http://{{.Host}}<svg class="i"><use href="/static/icons.svg#ui-external"/></svg></a> {{with .Resolved}}→ <code>{{.}}</code>{{else}}(offline){{end}}</p>{{end}}
+    </div>
+    {{end}}
+  </div>
+  <button type="button" class="btn ghost add-app" hidden><svg class="i"><use href="/static/icons.svg#ui-plus"/></svg>Add web app</button>
+  <small>Each opens as NAME.{{if .Name}}{{.Name}}{{else}}DEVICE{{end}} on this device's address and port.</small>
+</fieldset>
+{{end}}

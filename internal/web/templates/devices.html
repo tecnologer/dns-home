@@ -1,0 +1,55 @@
+{{template "top" .}}
+<div class="page-head">
+  <div>
+    <h1>Devices</h1>
+    <p class="sub">{{len .Devices}} device{{if ne (len .Devices) 1}}s{{end}} · reachable as <code>NAME.{{.Domain}}</code> or just <code>NAME</code></p>
+  </div>
+  <details class="add"{{if .AddOpen}} open{{end}}>
+    <summary class="btn primary"><svg class="i"><use href="/static/icons.svg#ui-plus"/></svg>Add device</summary>
+    <form method="post" action="/devices" enctype="multipart/form-data" class="panel">
+      <h2>New device</h2>
+      {{template "device-form" .New}}
+      <div class="form-actions"><a class="btn ghost cancel" href="/">Cancel</a><button class="btn primary">Add device</button></div>
+    </form>
+  </details>
+</div>
+
+{{if .Devices}}
+<label class="search" hidden><svg class="i"><use href="/static/icons.svg#ui-search"/></svg><span class="sr">Filter devices</span><input id="filter" type="search" placeholder="Filter by name, IP or MAC" autocomplete="off"></label>
+<ul class="devices">
+  {{range .Devices}}
+  <li class="device" data-search="{{.Path}} {{.SavedTarget}} {{.Resolved}}{{range .Apps}} {{.Host}}{{end}}">
+    <details{{if .Failed}} open{{end}}>
+      <summary>
+        {{template "avatar" .}}
+        <span class="who">
+          <span class="title"><strong>{{.Path}}</strong>{{if .IsMAC}}{{if .Resolved}}<span class="pill on">Online</span>{{else}}<span class="pill off" title="This MAC address hasn't been seen on the network recently">Offline</span>{{end}}{{end}}</span>
+          <span class="fqdn">{{.Path}}.{{$.Domain}}{{with .Apps}} · {{len .}} web app{{if ne (len .) 1}}s{{end}}{{end}}</span>
+        </span>
+        <span class="net">{{if .IsMAC}}{{with .Resolved}}<code>{{.}}</code>{{end}}<code class="mac">{{.SavedTarget}}</code>{{else}}<code>{{.SavedTarget}}</code><span class="mode">Fixed IP</span>{{end}}</span>
+        <span class="toggle"><span class="sr">Edit</span><svg class="i chevron"><use href="/static/icons.svg#ui-chevron"/></svg></span>
+      </summary>
+      <form method="post" action="/devices/{{.Path}}" enctype="multipart/form-data" class="panel">
+        {{template "device-form" .}}
+        <div class="form-actions">
+          <details class="confirm">
+            <summary class="btn ghost danger"><svg class="i"><use href="/static/icons.svg#ui-trash"/></svg>Delete…</summary>
+            <span>Delete <strong>{{.Path}}</strong>? Its name will stop resolving.</span>
+            <button formaction="/devices/{{.Path}}/delete" formnovalidate class="btn danger">Yes, delete</button>
+          </details>
+          <a class="btn ghost cancel" href="/">Cancel</a>
+          <button class="btn primary">Save changes</button>
+        </div>
+      </form>
+    </details>
+  </li>
+  {{end}}
+</ul>
+<p id="no-match" class="empty" hidden>No device matches that filter.</p>
+{{else}}
+<div class="empty">
+  <p><strong>No devices yet.</strong></p>
+  <p>Add one above and it'll answer as <code>NAME.{{.Domain}}</code> straight away.</p>
+</div>
+{{end}}
+{{template "bottom"}}
