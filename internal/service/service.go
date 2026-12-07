@@ -1,0 +1,400 @@
+package service
+
+import (
+	"context"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/tecnologer/dns-home/internal/cert"
+	"github.com/tecnologer/dns-home/internal/store"
+	"github.com/urfave/cli/v3"
+)
+
+const (
+	BinPath        = "/usr/local/bin/dns-home"
+	unitPath       = "/etc/systemd/system/dns-home.service"
+	resolvedDropIn = "/etc/systemd/resolved.conf.d/dns-home.conf"
+	resolvConf     = "/etc/resolv.conf"
+	Name           = "dns-home"
+	User           = "dns-home"
+	unsafePathChar = " \t\n\"'%\\"
+	certWaitTries  = 20
+	certWaitGap    = 500 * time.Millisecond
+)
+
+const unitTemplate = `[Unit]
+Description=dns-home LAN DNS resolver
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=%[1]s
+Group=%[1]s
+ExecStart=%[2]s serve --state-dir %[3]s --https-addr %[4]s --http-addr=%[5]s --proxy-addr=%[6]s
+Restart=on-failure
+RestartSec=2
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+StateDirectory=dns-home
+StateDirectoryMode=0700
+ReadWritePaths=%[3]s
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target
+`
+
+func Install(ctx context.Context, cmd *cli.Command) error {
+	if err := RequireRoot(); err != nil {
+		return err
+	}
+
+	stateDir := cmd.String("state-dir")
+	httpsAddr := cmd.String("https-addr")
+	httpAddr := cmd.String("http-addr")
+	proxyAddr := cmd.String("proxy-addr")
+
+	httpsPort, err := validateInstallFlags(stateDir, httpsAddr, httpAddr, proxyAddr)
+	if err != nil {
+		return err
+	}
+
+	err = preflight(ctx, httpsAddr, httpAddr, proxyAddr)
+	if err != nil {
+		return err
+	}
+
+	err = copySelf()
+	if err != nil {
+		return fmt.Errorf("installing binary: %w", err)
+	}
+
+	err = prepareStateDir(ctx, stateDir)
+	if err != nil {
+		return err
+	}
+
+	unit := fmt.Sprintf(unitTemplate, User, BinPath, stateDir, httpsAddr, httpAddr, proxyAddr)
+
+	err = os.WriteFile(unitPath, []byte(unit), 0o644)
+	if err != nil {
+		return fmt.Errorf("writing %s: %w", unitPath, err)
+	}
+
+	for _, args := range [][]string{{"daemon-reload"}, {"enable", Name}, {"restart", Name}} {
+		err = RunCmd(ctx, "systemctl", args...)
+		if err != nil {
+			return err
+		}
+	}
+
+	reportInstalled(ctx, stateDir, httpsPort)
+
+	return nil
+}
+
+// validateInstallFlags rejects values that would break the generated unit file, and returns the HTTPS port.
+func validateInstallFlags(stateDir, httpsAddr, httpAddr, proxyAddr string) (string, error) {
+	if !filepath.IsAbs(stateDir) || strings.ContainsAny(stateDir, unsafePathChar) {
+		return "", fmt.Errorf("--state-dir must be an absolute path without spaces, quotes or %%: %q", stateDir)
+	}
+
+	_, httpsPort, err := net.SplitHostPort(httpsAddr)
+	if err != nil {
+		slog.Warn("invalid --https-addr", "addr", httpsAddr, "error", err)
+
+		return "", fmt.Errorf("invalid --https-addr %q, expected something like :8443: %w", httpsAddr, err)
+	}
+
+	if strings.ContainsAny(httpsAddr, unsafePathChar) {
+		return "", fmt.Errorf("invalid --https-addr %q, expected something like :8443", httpsAddr)
+	}
+
+	if err := validOptionalAddr("--http-addr", httpAddr, ":8080"); err != nil {
+		return "", err
+	}
+
+	if err := validOptionalAddr("--proxy-addr", proxyAddr, DefaultProxyAddr); err != nil {
+		return "", err
+	}
+
+	return httpsPort, nil
+}
+
+// validOptionalAddr accepts host:port, or "" for a listener that is turned off.
+func validOptionalAddr(flag, addr, example string) error {
+	if addr == "" {
+		return nil
+	}
+
+	if _, _, err := net.SplitHostPort(addr); err != nil || strings.ContainsAny(addr, unsafePathChar) {
+		return fmt.Errorf("invalid %s %q, expected something like %s, or %s= to turn it off", flag, addr, example, flag)
+	}
+
+	return nil
+}
+
+// preflight stops a previous install, frees port 53 from systemd-resolved, and checks that every port the
+// service needs is free, so a taken port fails here with a clear message instead of in a restart loop.
+func preflight(ctx context.Context, httpsAddr, httpAddr, proxyAddr string) error {
+	if isActive(ctx, Name) {
+		if err := RunCmd(ctx, "systemctl", "stop", Name); err != nil {
+			return err
+		}
+	}
+
+	if err := freePort53(ctx); err != nil {
+		return fmt.Errorf("freeing port 53 from systemd-resolved: %w", err)
+	}
+
+	var problems []error
+
+	for _, lis := range Listeners(DefaultDNSAddr, httpsAddr, httpAddr, proxyAddr) {
+		if err := lis.Check(ctx); err != nil {
+			problems = append(problems, err)
+		}
+	}
+
+	if len(problems) > 0 {
+		return fmt.Errorf("nothing was installed, fix these ports first:\n%w", errors.Join(problems...))
+	}
+
+	return nil
+}
+
+// prepareStateDir creates the service user and a state directory it owns.
+func prepareStateDir(ctx context.Context, stateDir string) error {
+	uid, gid, err := ensureUser(ctx)
+	if err != nil {
+		return fmt.Errorf("creating user %s: %w", User, err)
+	}
+
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		return fmt.Errorf("creating %s: %w", stateDir, err)
+	}
+
+	if err := os.Chown(stateDir, uid, gid); err != nil {
+		return fmt.Errorf("chown %s: %w", stateDir, err)
+	}
+
+	return nil
+}
+
+func reportInstalled(ctx context.Context, stateDir, httpsPort string) {
+	_, _ = fmt.Fprintf(os.Stdout, "\ndns-home is installed and will start on every boot.\n\n")
+	_, _ = fmt.Fprintf(os.Stdout, "Finish setup at: https://%s/setup\n", net.JoinHostPort(cert.LANIP(), httpsPort))
+
+	if fp := waitForFingerprint(ctx, filepath.Join(stateDir, "cert.pem")); fp != "" {
+		_, _ = fmt.Fprintf(os.Stdout, "Your browser will warn about the self-signed certificate. Its SHA-256 fingerprint is:\n  %s\n", fp)
+	}
+
+	_, _ = fmt.Fprintf(os.Stdout, "\nThen point your router's DHCP DNS server setting to %s.\n", cert.LANIP())
+}
+
+func Uninstall(ctx context.Context, cmd *cli.Command) error {
+	if err := RequireRoot(); err != nil {
+		return err
+	}
+
+	_ = RunCmd(ctx, "systemctl", "disable", "--now", Name)
+
+	for _, path := range []string{unitPath, BinPath, BinPath + ".old"} {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("removing %s: %w", path, err)
+		}
+	}
+
+	if err := RunCmd(ctx, "systemctl", "daemon-reload"); err != nil {
+		return err
+	}
+
+	if err := os.Remove(resolvedDropIn); err == nil {
+		_ = RunCmd(ctx, "systemctl", "restart", "systemd-resolved")
+	}
+
+	if !cmd.Bool("purge") {
+		_, _ = fmt.Fprintln(os.Stdout, "dns-home removed. Devices, admin account and certificate were kept; use --purge to delete them.")
+		return nil
+	}
+
+	return purge(ctx, cmd.String("state-dir"))
+}
+
+// purge deletes the state directory and the service user.
+func purge(ctx context.Context, stateDir string) error {
+	if _, err := os.Stat(filepath.Join(stateDir, "state.json")); stateDir != store.DefaultStateDir && err != nil {
+		return fmt.Errorf("refusing to delete %s: it doesn't look like a dns-home state directory", stateDir)
+	}
+
+	if err := os.RemoveAll(stateDir); err != nil {
+		return fmt.Errorf("removing %s: %w", stateDir, err)
+	}
+
+	_ = RunCmd(ctx, "userdel", User)
+	_, _ = fmt.Fprintln(os.Stdout, "dns-home and all its data removed.")
+
+	return nil
+}
+
+func RequireRoot() error {
+	if os.Geteuid() != 0 {
+		return errors.New("this command must run as root, try again with sudo")
+	}
+
+	return nil
+}
+
+func RunCmd(ctx context.Context, name string, args ...string) error {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
+	}
+
+	return nil
+}
+
+// copySelf installs the running binary at BinPath, atomically.
+func copySelf() error {
+	src, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("finding own binary: %w", err)
+	}
+
+	if src, err = filepath.EvalSymlinks(src); err != nil {
+		return fmt.Errorf("resolving own binary: %w", err)
+	}
+
+	if src == BinPath {
+		return nil
+	}
+
+	input, err := os.Open(src)
+	if err != nil {
+		return fmt.Errorf("opening own binary: %w", err)
+	}
+
+	defer func() { _ = input.Close() }()
+
+	return ReplaceFile(BinPath, input)
+}
+
+// ReplaceFile writes src to path+".new" and renames it over path.
+func ReplaceFile(path string, src io.Reader) error {
+	tmp := path + ".new"
+
+	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755) //nolint:gosec // it's an executable
+	if err != nil {
+		return fmt.Errorf("creating %s: %w", tmp, err)
+	}
+
+	defer func() { _ = os.Remove(tmp) }() // no-op after a successful rename
+
+	if _, err := io.Copy(out, src); err != nil {
+		_ = out.Close()
+		return fmt.Errorf("writing %s: %w", tmp, err)
+	}
+
+	if err := out.Close(); err != nil {
+		return fmt.Errorf("closing %s: %w", tmp, err)
+	}
+
+	if err := os.Rename(tmp, path); err != nil {
+		return fmt.Errorf("replacing %s: %w", path, err)
+	}
+
+	return nil
+}
+
+func ensureUser(ctx context.Context) (int, int, error) {
+	usr, err := user.Lookup(User)
+	if err != nil {
+		if err := RunCmd(ctx, "useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", User); err != nil {
+			return 0, 0, err
+		}
+
+		if usr, err = user.Lookup(User); err != nil {
+			return 0, 0, fmt.Errorf("looking up new user: %w", err)
+		}
+	}
+
+	uid, err := strconv.Atoi(usr.Uid)
+	if err != nil {
+		return 0, 0, fmt.Errorf("parsing uid: %w", err)
+	}
+
+	gid, err := strconv.Atoi(usr.Gid)
+	if err != nil {
+		return 0, 0, fmt.Errorf("parsing gid: %w", err)
+	}
+
+	return uid, gid, nil
+}
+
+func isActive(ctx context.Context, unit string) bool {
+	return exec.CommandContext(ctx, "systemctl", "is-active", "--quiet", unit).Run() == nil
+}
+
+// freePort53 turns off systemd-resolved's stub listener (Ubuntu and similar), which holds port 53.
+func freePort53(ctx context.Context) error {
+	if !isActive(ctx, "systemd-resolved") {
+		return nil // stock Raspberry Pi OS: nothing to do
+	}
+
+	if err := os.MkdirAll(filepath.Dir(resolvedDropIn), 0o755); err != nil {
+		return fmt.Errorf("creating %s: %w", filepath.Dir(resolvedDropIn), err)
+	}
+
+	if err := os.WriteFile(resolvedDropIn, []byte("[Resolve]\nDNSStubListener=no\n"), 0o644); err != nil {
+		return fmt.Errorf("writing %s: %w", resolvedDropIn, err)
+	}
+
+	// The stub resolv.conf points at 127.0.0.53, which stops answering; use the real upstream list.
+	if target, err := os.Readlink(resolvConf); err == nil && strings.HasSuffix(target, "stub-resolv.conf") {
+		if err := os.Remove(resolvConf); err != nil {
+			return fmt.Errorf("removing %s: %w", resolvConf, err)
+		}
+
+		if err := os.Symlink("/run/systemd/resolve/resolv.conf", resolvConf); err != nil {
+			return fmt.Errorf("linking %s: %w", resolvConf, err)
+		}
+	}
+
+	return RunCmd(ctx, "systemctl", "restart", "systemd-resolved")
+}
+
+// waitForFingerprint waits for the service to create its certificate on first start.
+func waitForFingerprint(ctx context.Context, certPath string) string {
+	for range certWaitTries {
+		if data, err := os.ReadFile(certPath); err == nil {
+			if block, _ := pem.Decode(data); block != nil {
+				return cert.Fingerprint(block.Bytes)
+			}
+		}
+
+		select {
+		case <-ctx.Done():
+			return ""
+		case <-time.After(certWaitGap):
+		}
+	}
+
+	return ""
+}
