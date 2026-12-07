@@ -35,7 +35,7 @@ const (
 // releasePublicKey verifies the signature on each release's checksums.txt.
 // Generate the pair with `go run ./cmd/sign genkey`, paste the public key here and
 // store the private key in the RELEASE_SIGNING_KEY GitHub secret.
-const releasePublicKey = ""
+const releasePublicKey = "ZHhe2DGOPhX0DQY28iwGKClfVVu8maDaGQ/NCI+Lmkk="
 
 // release is a downloaded and verified release binary.
 type release struct {
