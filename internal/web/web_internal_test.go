@@ -330,6 +330,60 @@ func TestDeviceRowText(t *testing.T) {
 	}
 }
 
+func TestAppRowURL(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		app  appRow
+		want string
+	}{
+		{
+			name: "http",
+			app:  appRow{Host: "fluidd.k1c.home.arpa", Port: "4408"},
+			want: "http://fluidd.k1c.home.arpa",
+		},
+		{
+			name: "https_with_tls_proxy",
+			app:  appRow{Host: "dns.host.home", Port: "8443", Protocol: store.ProtoHTTPS, tlsProxy: true},
+			want: "https://dns.host.home",
+		},
+		{
+			name: "https_without_tls_proxy",
+			app:  appRow{Host: "dns.host.home", Port: "8443", Protocol: store.ProtoHTTPS},
+			want: "https://dns.host.home:8443",
+		},
+		{
+			name: "other_has_no_link",
+			app:  appRow{Host: "ssh.k1c.home.arpa", Port: "22", Protocol: "ssh", tlsProxy: true},
+			want: "",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, test.want, test.app.URL())
+		})
+	}
+}
+
+func TestWebDevicesTLSProxy(t *testing.T) {
+	t.Parallel()
+
+	web := startWebWith(t, true)
+	web.setupAdmin()
+
+	resp, body := web.post("/devices", url.Values{
+		"name": {"host"}, "target": {"127.0.0.1"},
+		"svc_name": {"dns"}, "svc_port": {"8443"}, "svc_kind": {"https"},
+	})
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Contains(t, body, `href="https://dns.host.home.arpa"`)
+	assert.Contains(t, body, "HTTP and HTTPS services open without a port")
+}
+
 func TestWebDevicesLifecycle(t *testing.T) {
 	t.Parallel()
 
@@ -362,6 +416,15 @@ func TestWebDevicesLifecycle(t *testing.T) {
 	assert.Contains(t, body, `href="https://panel.laptop.home.arpa:`+downPort+`"`)
 	assert.Contains(t, body, "data-copy=\"Name: laptop (laptop.home.arpa)\nIP: 127.0.0.1\nServices:\n   - HTTP &gt;&gt; fluidd:"+upPort)
 	assert.Contains(t, body, "<code>127.0.0.1:"+downPort+"</code> <span class=\"pill off\"")
+	assert.Contains(t, body, `<form id="refresh-laptop" method="post" action="/devices/laptop/refresh" hidden></form>`)
+
+	resp, body = web.post("/devices/laptop/refresh", nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, "refresh redirects back to the devices page")
+	assert.Contains(t, body, "<code>127.0.0.1:"+upPort+"</code> <span class=\"pill on\">Up</span>")
+
+	resp, _ = web.post("/devices/nobody/refresh", nil)
+	require.Equal(t, http.StatusNotFound, resp.StatusCode)
+
 	// Enter submits a form through its first submit button, so delete must
 	// live in its own form, not as a formaction inside the edit form.
 	assert.NotContains(t, body, "formaction")
@@ -604,10 +667,17 @@ func TestWebLoginLockout(t *testing.T) {
 func startWeb(t *testing.T) *webClient {
 	t.Helper()
 
+	return startWebWith(t, false)
+}
+
+// startWebWith starts the web UI, telling it whether the TLS proxy is on.
+func startWebWith(t *testing.T, tlsProxy bool) *webClient {
+	t.Helper()
+
 	db, err := store.Open(filepath.Join(t.TempDir(), "state.json"))
 	require.NoError(t, err)
 
-	web := New(db, arp.New(os.DevNull), "dev", t.TempDir())
+	web := New(db, arp.New(os.DevNull), "dev", t.TempDir(), tlsProxy)
 	srv := httptest.NewTLSServer(web.Handler())
 	t.Cleanup(srv.Close)
 

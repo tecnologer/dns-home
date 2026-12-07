@@ -1,5 +1,6 @@
 // Package proxy forwards HTTP requests for devices registered with a port, so that
-// http://moonraker.k1c.home.arpa reaches the device's address on that port.
+// http://moonraker.k1c.home.arpa reaches the device's address on that port, and TLS
+// connections for HTTPS services by their server name (SNI), so https://NAME needs no port.
 package proxy
 
 import (
@@ -14,7 +15,7 @@ import (
 )
 
 // Proxy picks the device from the request's Host and forwards the request to it.
-// ponytail: plain HTTP only; serving HTTPS would need a certificate per name.
+// HTTPS services are left to TLSProxy, which forwards them without decrypting.
 type Proxy struct {
 	store *store.Store
 	arp   *arp.NeighbourTable
@@ -31,7 +32,7 @@ func (prx *Proxy) ServeHTTP(writer http.ResponseWriter, req *http.Request) {
 	}
 
 	dev, found := prx.store.Snapshot().Lookup(host)
-	if !found || dev.Port == 0 {
+	if !found || dev.Port == 0 || dev.TLS { // TLS services go through the TLS proxy
 		http.Error(writer, "dns-home: no device with a port is called "+host, http.StatusNotFound)
 		return
 	}

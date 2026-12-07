@@ -30,6 +30,7 @@ const (
 	arpMinRefreshGap   = 2 * time.Second
 	arpCmdTimeout      = 5 * time.Second
 	sweepPacketGap     = 2 * time.Millisecond
+	rescanSettle       = 500 * time.Millisecond // for the last ARP replies of a Rescan to land
 	discardPort        = 9
 	minSweepPrefix     = 24 // never sweep anything larger than a /24
 	maxSweepPrefix     = 30
@@ -113,6 +114,20 @@ func (nt *NeighbourTable) Run(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// Rescan sweeps the local subnets now and rereads the table, so a device that just joined or
+// changed IP shows up without waiting for the next periodic sweep. It returns once the table is
+// fresh, or right after the reread if ctx ends first.
+func (nt *NeighbourTable) Rescan(ctx context.Context) {
+	sweep(ctx)
+
+	select {
+	case <-ctx.Done():
+	case <-time.After(rescanSettle):
+	}
+
+	nt.refresh(ctx)
 }
 
 // sweeper runs one sweep at a time, on request, until ctx ends.

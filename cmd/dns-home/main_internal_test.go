@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"runtime/debug"
 	"syscall"
 	"testing"
@@ -15,7 +17,10 @@ import (
 	"github.com/miekg/dns"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tecnologer/dns-home/internal/arp"
 	"github.com/tecnologer/dns-home/internal/cert"
+	"github.com/tecnologer/dns-home/internal/proxy"
+	"github.com/tecnologer/dns-home/internal/store"
 	"github.com/urfave/cli/v3"
 )
 
@@ -48,21 +53,18 @@ func TestServeFlags(t *testing.T) {
 			wantEnv:   "DNS_HOME_PROXY_ADDR",
 		},
 		{
+			name:      "tls-proxy-addr",
+			wantValue: ":443",
+			wantEnv:   "DNS_HOME_TLS_PROXY_ADDR",
+		},
+		{
 			name:      "dns-addr",
 			wantValue: ":53",
 			wantEnv:   "DNS_HOME_DNS_ADDR",
 		},
 	}
 
-	flags := map[string]*cli.StringFlag{}
-
-	for _, flag := range serveFlags() {
-		strFlag, isString := flag.(*cli.StringFlag)
-		require.True(t, isString)
-
-		flags[strFlag.Name] = strFlag
-	}
-
+	flags := stringFlags(t, serveFlags())
 	require.Len(t, flags, len(tests))
 
 	for _, test := range tests {
@@ -90,7 +92,7 @@ func TestServersRunStopsOnCancel(t *testing.T) {
 			optional: true,
 		},
 		{
-			name: "redirect_and_proxy_off",
+			name: "redirect_and_proxies_off",
 		},
 	}
 
@@ -172,6 +174,24 @@ func TestServersRunFailsOnBusyPort(t *testing.T) {
 	}
 }
 
+func TestServersRunKeepsGoingWhenTLSProxyPortIsBusy(t *testing.T) {
+	t.Parallel()
+
+	srvs, started := testServers(t, serverAddrs{dns: loopback, https: loopback}, true)
+	srvs.tlsProxyAddr = occupy(t, "tcp")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+
+	go func() { done <- srvs.run(ctx, loopback, loopback) }()
+
+	<-started
+	<-started
+	cancel()
+
+	require.NoError(t, <-done, "a busy TLS proxy port must not stop DNS")
+}
+
 func TestVCSTime(t *testing.T) {
 	t.Parallel()
 
@@ -203,16 +223,37 @@ func TestVCSTime(t *testing.T) {
 
 const loopback = "127.0.0.1:0"
 
+// stringFlags returns flags by name, failing the test if any isn't a string flag.
+func stringFlags(t *testing.T, flags []cli.Flag) map[string]*cli.StringFlag {
+	t.Helper()
+
+	byName := map[string]*cli.StringFlag{}
+
+	for _, flag := range flags {
+		strFlag, isString := flag.(*cli.StringFlag)
+		require.True(t, isString)
+
+		byName[strFlag.Name] = strFlag
+	}
+
+	return byName
+}
+
 type serverAddrs struct {
 	dns, https, redirect string
 }
 
-// testServers returns servers listening on addrs, with the redirect and proxy only when optional is set.
+// testServers returns servers listening on addrs, with the redirect and proxies only when optional is set.
 // The channel gets a value as each DNS server (UDP, TCP) starts.
 func testServers(t *testing.T, addrs serverAddrs, optional bool) (*servers, chan struct{}) {
 	t.Helper()
 
-	tlsCert, _, err := cert.LoadOrCreate(t.TempDir())
+	dir := t.TempDir()
+
+	tlsCert, _, err := cert.LoadOrCreate(dir)
+	require.NoError(t, err)
+
+	states, err := store.Open(filepath.Join(dir, "state.json"))
 	require.NoError(t, err)
 
 	started := make(chan struct{}, 2)
@@ -231,6 +272,8 @@ func testServers(t *testing.T, addrs serverAddrs, optional bool) (*servers, chan
 	if optional {
 		srvs.redirect = &http.Server{Addr: cmp.Or(addrs.redirect, loopback), Handler: handler, ReadHeaderTimeout: time.Second}
 		srvs.proxy = &http.Server{Addr: loopback, Handler: handler, ReadHeaderTimeout: time.Second}
+		srvs.tlsProxy = proxy.NewTLS(states, arp.New(os.DevNull))
+		srvs.tlsProxyAddr = loopback
 	}
 
 	return srvs, started

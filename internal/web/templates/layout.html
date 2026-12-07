@@ -79,6 +79,6 @@
     {{end}}
   </div>
   <button type="button" class="btn ghost add-app" hidden><svg class="i"><use href="/static/icons.svg#ui-plus"/></svg>Add service</button>
-  <small>Each answers as NAME.{{if .Name}}{{.Name}}{{else}}DEVICE{{end}}. HTTP services open on port 80 through this server; every other type (HTTPS, SSH, MQTT…) resolves straight to the device, so clients give the port.</small>
+  <small>Each answers as NAME.{{if .Name}}{{.Name}}{{else}}DEVICE{{end}}. {{if .TLSProxy}}HTTP and HTTPS services open without a port, through this server; every other type (SSH, MQTT…){{else}}HTTP services open on port 80 through this server; every other type (HTTPS, SSH, MQTT…){{end}} resolves straight to the device, so clients give the port.</small>
 </fieldset>
 {{end}}

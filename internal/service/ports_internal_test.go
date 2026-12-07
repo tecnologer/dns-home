@@ -122,16 +122,18 @@ func TestListeners(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name      string
-		httpAddr  string
-		proxyAddr string
-		wantFlags []string
+		name         string
+		httpAddr     string
+		proxyAddr    string
+		tlsProxyAddr string
+		wantFlags    []string
 	}{
 		{
-			name:      "all_on",
-			httpAddr:  ":8080",
-			proxyAddr: ":80",
-			wantFlags: []string{"--dns-addr", "--dns-addr", "--https-addr", "--http-addr", "--proxy-addr"},
+			name:         "all_on",
+			httpAddr:     ":8080",
+			proxyAddr:    ":80",
+			tlsProxyAddr: ":443",
+			wantFlags:    []string{"--dns-addr", "--dns-addr", "--https-addr", "--http-addr", "--proxy-addr", "--tls-proxy-addr"},
 		},
 		{
 			name:      "optional_off",
@@ -142,18 +144,30 @@ func TestListeners(t *testing.T) {
 			proxyAddr: ":80",
 			wantFlags: []string{"--dns-addr", "--dns-addr", "--https-addr", "--proxy-addr"},
 		},
+		{
+			name:         "only_tls_proxy",
+			tlsProxyAddr: ":443",
+			wantFlags:    []string{"--dns-addr", "--dns-addr", "--https-addr", "--tls-proxy-addr"},
+		},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			listeners := Listeners(":53", ":8443", test.httpAddr, test.proxyAddr)
+			listeners := Listeners(Addrs{
+				DNS:      ":53",
+				HTTPS:    ":8443",
+				HTTP:     test.httpAddr,
+				Proxy:    test.proxyAddr,
+				TLSProxy: test.tlsProxyAddr,
+			})
 
 			flags := make([]string, 0, len(listeners))
 			for _, lis := range listeners {
 				flags = append(flags, lis.Flag)
-				assert.Equal(t, lis.Flag == "--http-addr" || lis.Flag == "--proxy-addr", lis.Optional, lis.Flag)
+				optional := lis.Flag == "--http-addr" || lis.Flag == "--proxy-addr" || lis.Flag == "--tls-proxy-addr"
+				assert.Equal(t, optional, lis.Optional, lis.Flag)
 			}
 
 			require.Equal(t, test.wantFlags, flags)

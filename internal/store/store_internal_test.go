@@ -244,17 +244,7 @@ func TestStateLookup(t *testing.T) {
 func TestStateLookupService(t *testing.T) {
 	t.Parallel()
 
-	state := State{
-		Domain: "home.arpa",
-		Devices: []Device{
-			{
-				Name:     "k1c",
-				MAC:      "aa:bb:cc:dd:ee:ff",
-				Icon:     "printer",
-				Services: []Service{{Name: "fluidd", Port: 4408}, {Name: "ssh", Port: 22, Protocol: "ssh"}},
-			},
-		},
-	}
+	state := serviceState()
 
 	tests := []struct {
 		name   string
@@ -272,6 +262,18 @@ func TestStateLookupService(t *testing.T) {
 			name:   "direct_service_resolves_to_the_device",
 			host:   "ssh.k1c.home.arpa",
 			want:   Device{Name: "ssh.k1c", MAC: "aa:bb:cc:dd:ee:ff", Icon: "printer"},
+			wantOK: true,
+		},
+		{
+			name:   "https_service_goes_through_the_tls_proxy",
+			host:   "web.k1c.home.arpa",
+			want:   Device{Name: "web.k1c", MAC: "aa:bb:cc:dd:ee:ff", Port: 8443, TLS: true, Icon: "printer"},
+			wantOK: true,
+		},
+		{
+			name:   "other_service_resolves_to_the_device",
+			host:   "misc.k1c.home.arpa",
+			want:   Device{Name: "misc.k1c", MAC: "aa:bb:cc:dd:ee:ff", Icon: "printer"},
 			wantOK: true,
 		},
 		{
@@ -554,6 +556,28 @@ func TestStoreUpdate(t *testing.T) {
 	assert.Equal(t, store.Snapshot(), reopened.Snapshot(), "state must survive a restart")
 }
 
+func TestDeviceTLSIsNotSaved(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	store := testStore(t, dir)
+
+	require.NoError(t, store.Update(func(state *State) error {
+		state.Devices = append(state.Devices, Device{
+			Name: "nas",
+			IP:   "192.168.1.10",
+			Port: 8443,
+			TLS:  true,
+		})
+
+		return nil
+	}))
+
+	data, err := os.ReadFile(filepath.Join(dir, "state.json"))
+	require.NoError(t, err)
+	assert.NotContains(t, strings.ToLower(string(data)), "tls")
+}
+
 func TestDeviceAddr(t *testing.T) {
 	t.Parallel()
 
@@ -743,4 +767,24 @@ func testStore(t *testing.T, dir string) *Store {
 	require.NoError(t, err)
 
 	return db
+}
+
+// serviceState has one device, k1c, with an HTTP, an SSH, an HTTPS and an Other service.
+func serviceState() State {
+	return State{
+		Domain: "home.arpa",
+		Devices: []Device{
+			{
+				Name: "k1c",
+				MAC:  "aa:bb:cc:dd:ee:ff",
+				Icon: "printer",
+				Services: []Service{
+					{Name: "fluidd", Port: 4408},
+					{Name: "ssh", Port: 22, Protocol: "ssh"},
+					{Name: "web", Port: 8443, Protocol: ProtoHTTPS},
+					{Name: "misc", Port: 9000, Protocol: ProtoOther},
+				},
+			},
+		},
+	}
 }

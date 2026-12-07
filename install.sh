@@ -1,6 +1,7 @@
 #!/bin/sh
 # Install dns-home as a service that starts on boot:
 #   curl -fsSL https://raw.githubusercontent.com/tecnologer/dns-home/main/install.sh | sudo sh
+#   flags after "sh -s --" go to "dns-home install", e.g. ... | sudo sh -s -- --proxy-addr :8000
 set -eu
 
 REPO=tecnologer/dns-home
@@ -30,4 +31,4 @@ curl -fsSLO "$BASE/checksums.txt"
 grep " $ASSET\$" checksums.txt | sha256sum -c -
 
 chmod +x "$ASSET"
-"./$ASSET" install
+"./$ASSET" install "$@"

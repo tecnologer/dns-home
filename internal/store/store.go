@@ -24,8 +24,9 @@ const (
 	legacyDirect    = "direct" // what NAME PORT lines said for Other before protocols
 )
 
-// Protocol is what a service speaks. HTTP, the zero value, goes through the HTTP proxy; any
-// other resolves straight to the device, so clients give the port themselves.
+// Protocol is what a service speaks. HTTP, the zero value, goes through the HTTP proxy and
+// HTTPS through the TLS proxy (when it's on); any other resolves straight to the device, so
+// clients give the port themselves.
 type Protocol string
 
 const (
@@ -92,13 +93,16 @@ func parseProtocol(word string) (Protocol, error) {
 
 // Device is a name that resolves to an IP, or to whatever IP a MAC address has right now.
 // A device with a Port is a web service: its name resolves to dns-home itself, and the HTTP
-// proxy forwards requests for it to the device's address and that port. Only Lookup sets
-// Port, for a device's Services; state files from before Services may still hold one.
+// proxy (or, with TLS set, the TLS proxy) forwards connections for it to the device's address
+// and that port. Only Lookup sets Port and TLS, for a device's Services; state files from
+// before Services may still hold a Port.
 type Device struct {
 	Name string `json:"name"`
 	IP   string `json:"ip,omitempty"`
 	MAC  string `json:"mac,omitempty"`
 	Port uint16 `json:"port,omitempty"`
+	// TLS marks an HTTPS service, forwarded by SNI without being decrypted. Never saved.
+	TLS bool `json:"-"`
 	// Icon is a built-in icon name or an uploaded image file name; "" shows the name's initial.
 	Icon string `json:"icon,omitempty"`
 	// Services run on the device, each reachable as <service>.<device>.
@@ -106,7 +110,8 @@ type Device struct {
 }
 
 // Service runs on its device's address at Port, named <Name>.<device>. An HTTP service goes
-// through the HTTP proxy; any other Protocol resolves straight to the device.
+// through the HTTP proxy, an HTTPS one through the TLS proxy; any other Protocol resolves
+// straight to the device.
 type Service struct {
 	Name     string   `json:"name"`
 	Port     uint16   `json:"port"`
@@ -143,11 +148,12 @@ func (dev Device) ServiceHost(svc Service) string {
 }
 
 // asService returns the device svc is served as: dev's address with svc's name, and svc's
-// port if it's HTTP, so that only HTTP services go through the proxy.
+// port if it's HTTP or HTTPS, so that only those go through a proxy.
 func (dev Device) asService(svc Service) Device {
 	served := Device{Name: dev.ServiceHost(svc), IP: dev.IP, MAC: dev.MAC, Icon: dev.Icon}
-	if svc.Protocol == ProtoHTTP {
+	if svc.Protocol == ProtoHTTP || svc.Protocol == ProtoHTTPS {
 		served.Port = svc.Port
+		served.TLS = svc.Protocol == ProtoHTTPS
 	}
 
 	return served

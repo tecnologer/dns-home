@@ -75,6 +75,12 @@ func TestProxyRejects(t *testing.T) {
 			wantBody:   "dns-home: no device with a port is called printer.home.arpa\n",
 		},
 		{
+			name:       "https_service",
+			host:       "secure.k1c.home.arpa",
+			wantStatus: http.StatusNotFound,
+			wantBody:   "dns-home: no device with a port is called secure.k1c.home.arpa\n",
+		},
+		{
 			name:       "device_offline",
 			host:       "fluidd.k1c.home.arpa",
 			wantStatus: http.StatusBadGateway,
@@ -94,7 +100,8 @@ func TestProxyRejects(t *testing.T) {
 }
 
 // startProxy starts a proxy whose devices are k1c (no port, with web app api on a local
-// test backend), moonraker.k1c (the same backend) and fluidd.k1c (a MAC that is not on the network).
+// test backend and HTTPS service secure on the same port), moonraker.k1c (the same backend)
+// and fluidd.k1c (a MAC that is not on the network).
 func startProxy(t *testing.T) *httptest.Server {
 	t.Helper()
 
@@ -114,9 +121,12 @@ func startProxy(t *testing.T) *httptest.Server {
 	require.NoError(t, states.Update(func(state *store.State) error {
 		state.Devices = []store.Device{
 			{
-				Name:     "k1c",
-				IP:       "127.0.0.1",
-				Services: []store.Service{{Name: "api", Port: backendAddr.Port()}},
+				Name: "k1c",
+				IP:   "127.0.0.1",
+				Services: []store.Service{
+					{Name: "api", Port: backendAddr.Port()},
+					{Name: "secure", Port: backendAddr.Port(), Protocol: store.ProtoHTTPS},
+				},
 			},
 			{
 				Name: "moonraker.k1c",

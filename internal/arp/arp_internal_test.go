@@ -267,6 +267,24 @@ func TestNeighbourTableRunLoadsTableUntilCancelled(t *testing.T) {
 	assert.Equal(t, netip.MustParseAddr("192.168.1.20"), table.table["aa:bb:cc:dd:ee:ff"])
 }
 
+func TestNeighbourTableRescan(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "arp")
+	require.NoError(t, os.WriteFile(path, []byte(arpFixture), 0o600))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel() // skips the sweep and the wait, so only the reread is left
+
+	table := New(path)
+	table.Rescan(ctx)
+
+	table.mu.RLock()
+	defer table.mu.RUnlock()
+
+	assert.Equal(t, netip.MustParseAddr("192.168.1.20"), table.table["aa:bb:cc:dd:ee:ff"])
+}
+
 func ipNet(t *testing.T, cidr string) *net.IPNet {
 	t.Helper()
 

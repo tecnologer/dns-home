@@ -18,23 +18,19 @@ func TestValidateInstallFlags(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name      string
-		httpsAddr string
-		httpAddr  string
-		proxyAddr string
-		wantPort  string
+		name     string
+		addrs    Addrs
+		wantPort string
 	}{
 		{
-			name:      "defaults",
-			httpsAddr: ":8443",
-			httpAddr:  ":8080",
-			proxyAddr: ":80",
-			wantPort:  "8443",
+			name:     "defaults",
+			addrs:    Addrs{HTTPS: ":8443", HTTP: ":8080", Proxy: ":80", TLSProxy: ":443"},
+			wantPort: "8443",
 		},
 		{
-			name:      "optional_listeners_off",
-			httpsAddr: "192.168.1.5:443",
-			wantPort:  "443",
+			name:     "optional_listeners_off",
+			addrs:    Addrs{HTTPS: "192.168.1.5:443"},
+			wantPort: "443",
 		},
 	}
 
@@ -42,7 +38,7 @@ func TestValidateInstallFlags(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			port, err := validateInstallFlags("/var/lib/dns-home", test.httpsAddr, test.httpAddr, test.proxyAddr)
+			port, err := validateInstallFlags("/var/lib/dns-home", test.addrs)
 			require.NoError(t, err)
 			assert.Equal(t, test.wantPort, port)
 		})
@@ -53,52 +49,52 @@ func TestValidateInstallFlagsRejects(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name      string
-		stateDir  string
-		httpsAddr string
-		httpAddr  string
-		proxyAddr string
-		wantErr   string
+		name     string
+		stateDir string
+		addrs    Addrs
+		wantErr  string
 	}{
 		{
-			name:      "relative_state_dir",
-			stateDir:  "state",
-			httpsAddr: ":8443",
-			wantErr:   `--state-dir must be an absolute path without spaces, quotes or %: "state"`,
+			name:     "relative_state_dir",
+			stateDir: "state",
+			addrs:    Addrs{HTTPS: ":8443"},
+			wantErr:  `--state-dir must be an absolute path without spaces, quotes or %: "state"`,
 		},
 		{
-			name:      "state_dir_with_space",
-			stateDir:  "/var/lib/dns home",
-			httpsAddr: ":8443",
-			wantErr:   `--state-dir must be an absolute path without spaces, quotes or %: "/var/lib/dns home"`,
+			name:     "state_dir_with_space",
+			stateDir: "/var/lib/dns home",
+			addrs:    Addrs{HTTPS: ":8443"},
+			wantErr:  `--state-dir must be an absolute path without spaces, quotes or %: "/var/lib/dns home"`,
 		},
 		{
-			name:      "https_without_port",
-			httpsAddr: "8443",
-			wantErr:   `invalid --https-addr "8443", expected something like :8443: address 8443: missing port in address`,
+			name:    "https_without_port",
+			addrs:   Addrs{HTTPS: "8443"},
+			wantErr: `invalid --https-addr "8443", expected something like :8443: address 8443: missing port in address`,
 		},
 		{
-			name:      "https_with_quote",
-			httpsAddr: `"x:8443`,
-			wantErr:   `invalid --https-addr "\"x:8443", expected something like :8443`,
+			name:    "https_with_quote",
+			addrs:   Addrs{HTTPS: `"x:8443`},
+			wantErr: `invalid --https-addr "\"x:8443", expected something like :8443`,
 		},
 		{
-			name:      "http_without_port",
-			httpsAddr: ":8443",
-			httpAddr:  "8080",
-			wantErr:   `invalid --http-addr "8080", expected something like :8080, or --http-addr= to turn it off`,
+			name:    "http_without_port",
+			addrs:   Addrs{HTTPS: ":8443", HTTP: "8080"},
+			wantErr: `invalid --http-addr "8080", expected something like :8080, or --http-addr= to turn it off`,
 		},
 		{
-			name:      "http_with_percent",
-			httpsAddr: ":8443",
-			httpAddr:  "%x:8080",
-			wantErr:   `invalid --http-addr "%x:8080", expected something like :8080, or --http-addr= to turn it off`,
+			name:    "http_with_percent",
+			addrs:   Addrs{HTTPS: ":8443", HTTP: "%x:8080"},
+			wantErr: `invalid --http-addr "%x:8080", expected something like :8080, or --http-addr= to turn it off`,
 		},
 		{
-			name:      "proxy_without_port",
-			httpsAddr: ":8443",
-			proxyAddr: "80",
-			wantErr:   `invalid --proxy-addr "80", expected something like :80, or --proxy-addr= to turn it off`,
+			name:    "proxy_without_port",
+			addrs:   Addrs{HTTPS: ":8443", Proxy: "80"},
+			wantErr: `invalid --proxy-addr "80", expected something like :80, or --proxy-addr= to turn it off`,
+		},
+		{
+			name:    "tls_proxy_without_port",
+			addrs:   Addrs{HTTPS: ":8443", TLSProxy: "443"},
+			wantErr: `invalid --tls-proxy-addr "443", expected something like :443, or --tls-proxy-addr= to turn it off`,
 		},
 	}
 
@@ -106,7 +102,7 @@ func TestValidateInstallFlagsRejects(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := validateInstallFlags(cmp.Or(test.stateDir, "/var/lib/dns-home"), test.httpsAddr, test.httpAddr, test.proxyAddr)
+			_, err := validateInstallFlags(cmp.Or(test.stateDir, "/var/lib/dns-home"), test.addrs)
 			require.EqualError(t, err, test.wantErr)
 		})
 	}

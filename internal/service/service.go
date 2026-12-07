@@ -41,7 +41,7 @@ After=network-online.target
 [Service]
 User=%[1]s
 Group=%[1]s
-ExecStart=%[2]s serve --state-dir %[3]s --https-addr %[4]s --http-addr=%[5]s --proxy-addr=%[6]s
+ExecStart=%[2]s serve --state-dir %[3]s --https-addr %[4]s --http-addr=%[5]s --proxy-addr=%[6]s --tls-proxy-addr=%[7]s
 Restart=on-failure
 RestartSec=2
 AmbientCapabilities=CAP_NET_BIND_SERVICE
@@ -65,16 +65,15 @@ func Install(ctx context.Context, cmd *cli.Command) error {
 	}
 
 	stateDir := cmd.String("state-dir")
-	httpsAddr := cmd.String("https-addr")
-	httpAddr := cmd.String("http-addr")
-	proxyAddr := cmd.String("proxy-addr")
+	addrs := FlagAddrs(cmd)
+	addrs.DNS = DefaultDNSAddr
 
-	httpsPort, err := validateInstallFlags(stateDir, httpsAddr, httpAddr, proxyAddr)
+	httpsPort, err := validateInstallFlags(stateDir, addrs)
 	if err != nil {
 		return err
 	}
 
-	err = preflight(ctx, httpsAddr, httpAddr, proxyAddr)
+	err = preflight(ctx, addrs)
 	if err != nil {
 		return err
 	}
@@ -89,7 +88,7 @@ func Install(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 
-	unit := fmt.Sprintf(unitTemplate, User, BinPath, stateDir, httpsAddr, httpAddr, proxyAddr)
+	unit := fmt.Sprintf(unitTemplate, User, BinPath, stateDir, addrs.HTTPS, addrs.HTTP, addrs.Proxy, addrs.TLSProxy)
 
 	err = os.WriteFile(unitPath, []byte(unit), 0o644)
 	if err != nil {
@@ -109,7 +108,9 @@ func Install(ctx context.Context, cmd *cli.Command) error {
 }
 
 // validateInstallFlags rejects values that would break the generated unit file, and returns the HTTPS port.
-func validateInstallFlags(stateDir, httpsAddr, httpAddr, proxyAddr string) (string, error) {
+func validateInstallFlags(stateDir string, addrs Addrs) (string, error) {
+	httpsAddr := addrs.HTTPS
+
 	if !filepath.IsAbs(stateDir) || strings.ContainsAny(stateDir, unsafePathChar) {
 		return "", fmt.Errorf("--state-dir must be an absolute path without spaces, quotes or %%: %q", stateDir)
 	}
@@ -125,25 +126,23 @@ func validateInstallFlags(stateDir, httpsAddr, httpAddr, proxyAddr string) (stri
 		return "", fmt.Errorf("invalid --https-addr %q, expected something like :8443", httpsAddr)
 	}
 
-	if err := validOptionalAddr("--http-addr", httpAddr, ":8080"); err != nil {
-		return "", err
-	}
-
-	if err := validOptionalAddr("--proxy-addr", proxyAddr, DefaultProxyAddr); err != nil {
-		return "", err
+	for _, lis := range optionalListeners(addrs) {
+		if err := validOptionalAddr(lis); err != nil {
+			return "", err
+		}
 	}
 
 	return httpsPort, nil
 }
 
 // validOptionalAddr accepts host:port, or "" for a listener that is turned off.
-func validOptionalAddr(flag, addr, example string) error {
-	if addr == "" {
+func validOptionalAddr(lis Listener) error {
+	if lis.Addr == "" {
 		return nil
 	}
 
-	if _, _, err := net.SplitHostPort(addr); err != nil || strings.ContainsAny(addr, unsafePathChar) {
-		return fmt.Errorf("invalid %s %q, expected something like %s, or %s= to turn it off", flag, addr, example, flag)
+	if _, _, err := net.SplitHostPort(lis.Addr); err != nil || strings.ContainsAny(lis.Addr, unsafePathChar) {
+		return fmt.Errorf("invalid %s %q, expected something like %s, or %s= to turn it off", lis.Flag, lis.Addr, lis.example, lis.Flag)
 	}
 
 	return nil
@@ -151,7 +150,7 @@ func validOptionalAddr(flag, addr, example string) error {
 
 // preflight stops a previous install, frees port 53 from systemd-resolved, and checks that every port the
 // service needs is free, so a taken port fails here with a clear message instead of in a restart loop.
-func preflight(ctx context.Context, httpsAddr, httpAddr, proxyAddr string) error {
+func preflight(ctx context.Context, addrs Addrs) error {
 	if isActive(ctx, Name) {
 		if err := RunCmd(ctx, "systemctl", "stop", Name); err != nil {
 			return err
@@ -164,7 +163,7 @@ func preflight(ctx context.Context, httpsAddr, httpAddr, proxyAddr string) error
 
 	var problems []error
 
-	for _, lis := range Listeners(DefaultDNSAddr, httpsAddr, httpAddr, proxyAddr) {
+	for _, lis := range Listeners(addrs) {
 		if err := lis.Check(ctx); err != nil {
 			problems = append(problems, err)
 		}

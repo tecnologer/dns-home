@@ -49,6 +49,23 @@ Your browser will warn about the self-signed certificate. Its SHA-256 fingerprin
   11:65:B2:4C:...
 ```
 
+#### If port 80 or 443 is taken
+
+The installer needs ports 80 and 443 free for the [web service proxies](#services-on-a-port), and stops if something else (a web server, Pi-hole…) already uses one. Pass `install` flags after `sh -s --` to move a proxy to another port:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/tecnologer/dns-home/main/install.sh | sudo sh -s -- --proxy-addr :8000
+```
+
+Web service URLs then need that port, as in `http://moonraker.k1c.home.arpa:8000`. If you don't need a proxy, turn it off instead (`--tls-proxy-addr=` for the HTTPS one):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/tecnologer/dns-home/main/install.sh | sudo sh -s -- --proxy-addr=
+curl -fsSL https://raw.githubusercontent.com/tecnologer/dns-home/main/install.sh | sudo sh -s -- --tls-proxy-addr=
+```
+
+Any other `install` flag from [Ports](#ports) works the same way.
+
 ### 1. Create the admin account
 
 Open the printed URL from a device on the same network. Your browser will show a certificate warning. That's expected, because the Pi signs its own certificate. To be sure you're talking to your Pi, compare the fingerprint shown in the browser's certificate details with the one `install` printed, then continue.
@@ -83,12 +100,14 @@ DNS only maps names to IP addresses, never to ports. To give a port on a device 
 | Name | Port | Type |
 | --- | --- | --- |
 | `moonraker` | `7125` | HTTP |
+| `panel` | `8443` | HTTPS |
 | `ssh` | `22` | SSH |
 
 - **HTTP** (the default): `http://moonraker.k1c.home.arpa` opens the printer's port 7125. The name resolves to dns-home itself, and dns-home's proxy on port 80 forwards each request to the device's current IP and that port. Websockets work through it.
-- **Any other type** (HTTPS, SSH, SFTP, FTP, SMB, RDP, VNC, MQTT, RTSP, MySQL, PostgreSQL, Redis, Telnet, or **Other** for anything not listed): `ssh.k1c.home.arpa` resolves straight to the device, so the client must still give the port, as in `ssh -p 22 ssh.k1c.home.arpa`. An HTTPS service gets a link with its port, like `https://panel.k1c.home.arpa:8443`.
+- **HTTPS**: `https://panel.k1c.home.arpa` opens the printer's port 8443. The name resolves to dns-home itself, and dns-home's TLS proxy on port 443 reads the name the browser asks for (SNI) and passes the still-encrypted connection to the device's current IP and that port. With the TLS proxy off (`--tls-proxy-addr=`), the name resolves straight to the device and the link keeps the port, like `https://panel.k1c.home.arpa:8443`.
+- **Any other type** (SSH, SFTP, FTP, SMB, RDP, VNC, MQTT, RTSP, MySQL, PostgreSQL, Redis, Telnet, or **Other** for anything not listed): `ssh.k1c.home.arpa` resolves straight to the device, so the client must still give the port, as in `ssh -p 22 ssh.k1c.home.arpa`.
 
-Each service shows **Up** when its port accepts a TCP connection and **Down** when it doesn't. The check can't see UDP-only services.
+Each service shows **Up** when its port accepts a TCP connection and **Down** when it doesn't. The check can't see UDP-only services. The refresh button next to a device checks again right away: for a MAC device it scans the network for its current IP first.
 
 The copy button next to each device's arrow puts the device on the clipboard as plain text:
 
@@ -100,8 +119,8 @@ Services:
    - SSH >> ssh:22 (ssh.k1c.home.arpa:22)
 ```
 
-The proxy has some limits:
-- **HTTP only.** It doesn't handle HTTPS; give an HTTPS service the **HTTPS** type and it skips the proxy.
+The proxies have some limits:
+- **HTTPS isn't decrypted.** The TLS proxy never sees inside the connection, so the browser gets the device's own certificate (a self-signed one still shows the usual warning), and a client that doesn't send a server name (SNI) is hung up on.
 - **Requests come from dns-home's IP.** Apps that allow clients by IP see the requests coming from the dns-home machine, not from your device. Moonraker is one of these: add the dns-home machine's IP to `trusted_clients` in `moonraker.conf`.
 
 ### 3. Point your network at the Pi
@@ -137,8 +156,8 @@ Any Linux computer with systemd works the same way; there's an `amd64` release. 
 4. **Open the firewall** for DNS from your LAN, and for the web UI if you want to manage it from other devices:
 
    ```sh
-   sudo ufw allow 53 && sudo ufw allow 8443/tcp && sudo ufw allow 80/tcp                                      # ufw
-   sudo firewall-cmd --permanent --add-service=dns --add-port=8443/tcp --add-service=http && sudo firewall-cmd --reload  # firewalld
+   sudo ufw allow 53 && sudo ufw allow 8443/tcp && sudo ufw allow 80/tcp && sudo ufw allow 443/tcp                                        # ufw
+   sudo firewall-cmd --permanent --add-service=dns --add-port=8443/tcp --add-service=http --add-service=https && sudo firewall-cmd --reload  # firewalld
    ```
 
 5. **Test from another device** before touching the router: `dig @<pc-ip> example.com`.
@@ -209,6 +228,7 @@ sudo systemctl start dns-home
 | 8443/tcp | web UI (HTTPS) |
 | 8080/tcp | redirects to HTTPS (optional) |
 | 80/tcp | proxy for [web services](#services-on-a-port) (optional) |
+| 443/tcp | TLS proxy for [HTTPS services](#services-on-a-port) (optional) |
 
 Port 53 can't change, because that's the port routers and clients ask for DNS on. The web ports can:
 
@@ -217,11 +237,12 @@ sudo dns-home install --https-addr :9443   # different web UI port
 sudo dns-home install --http-addr :8081    # different redirect port
 sudo dns-home install --http-addr=         # no redirect at all
 sudo dns-home install --proxy-addr=        # no web service proxy (port 80 stays free)
+sudo dns-home install --tls-proxy-addr=    # no HTTPS service proxy (port 443 stays free)
 ```
 
-Moving the proxy off port 80 (`--proxy-addr :8000`) also works, but then every web service URL needs that port, as in `http://moonraker.k1c.home.arpa:8000`.
+Moving the proxy off port 80 (`--proxy-addr :8000`) also works, but then every web service URL needs that port, as in `http://moonraker.k1c.home.arpa:8000`. The same goes for the TLS proxy and port 443 (`--tls-proxy-addr`).
 
-If port 80 is taken when the service starts, for example after an update, the proxy logs an error and DNS keeps working.
+If port 80 or 443 is taken when the service starts, for example after an update, that proxy logs an error and DNS keeps working.
 
 Running `install` again with different flags rewrites the service; your devices and admin account are kept. Before it starts anything, `install` checks that every port it needs is free. If one is taken, it stops and tells you which port it is and which flag changes it, and nothing is installed.
 
@@ -255,6 +276,15 @@ For port 53, see step 2 of [Using a PC instead of a Pi](#using-a-pc-instead-of-a
 **`opening state: ... permission denied`**: you ran `dns-home` by hand, so it used the service's state directory `/var/lib/dns-home`, which only the `dns-home` user can read. Pass `--state-dir ./tmp`, as shown in [Running locally](#running-locally).
 
 **The browser can't reach the setup page.** Check that the service is running (above), that the firewall allows 8443/tcp (step 4 of [Using a PC instead of a Pi](#using-a-pc-instead-of-a-pi)), and that you're on the same network. `/setup` only answers private IPs.
+
+**Local names work with `dig @<pi-ip>` but not without it.** That device still uses the old DNS server. Check which server it asks:
+
+```sh
+dig nas.home.arpa | grep SERVER          # should be the Pi's IP
+nmcli -g IP4.DNS dev show enp6s0         # Linux with NetworkManager; put your interface
+```
+
+Devices only pick up the router's new DNS setting when they renew their DHCP lease. Some routers give reserved addresses an infinite lease, so those devices never renew on their own, even on a wired connection. Reconnect them once: on Linux, run `nmcli con up "Wired connection 1"` (`nmcli con show --active` lists the names), or unplug the cable and plug it back in. If the server is a public one like `1.1.1.1`, remove it from the router's second DNS field, as explained in [Using a PC instead of a Pi](#using-a-pc-instead-of-a-pi).
 
 ## Running locally
 

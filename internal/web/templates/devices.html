@@ -27,7 +27,7 @@
           <span class="fqdn">{{.Path}}.{{$.Domain}}{{with .Apps}} · {{len .}} service{{if ne (len .) 1}}s{{end}}{{end}}</span>
         </span>
         <span class="net">{{if .IsMAC}}{{with .Resolved}}<code>{{.}}</code>{{end}}<code class="mac">{{.SavedTarget}}</code>{{else}}<code>{{.SavedTarget}}</code><span class="mode">Fixed IP</span>{{end}}</span>
-        <span class="actions"><button type="button" class="btn ghost copy" data-copy="{{.Text $.Domain}}" title="Copy as text" hidden><svg class="i"><use href="/static/icons.svg#ui-copy"/></svg><span class="sr">Copy {{.Path}} as text</span></button><span class="toggle"><span class="sr">Edit</span><svg class="i chevron"><use href="/static/icons.svg#ui-chevron"/></svg></span></span>
+        <span class="actions"><button type="button" class="btn ghost copy" data-copy="{{.Text $.Domain}}" title="Copy as text" hidden><svg class="i"><use href="/static/icons.svg#ui-copy"/></svg><span class="sr">Copy {{.Path}} as text</span></button><button form="refresh-{{.Path}}" class="btn ghost refresh" title="Check the network and services again"><svg class="i"><use href="/static/icons.svg#ui-refresh"/></svg><span class="sr">Check {{.Path}} again</span></button><span class="toggle"><span class="sr">Edit</span><svg class="i chevron"><use href="/static/icons.svg#ui-chevron"/></svg></span></span>
       </summary>
       <form method="post" action="/devices/{{.Path}}" enctype="multipart/form-data" class="panel">
         {{template "device-form" .}}
@@ -42,6 +42,7 @@
         </div>
       </form>
       <form id="delete-{{.Path}}" method="post" action="/devices/{{.Path}}/delete" hidden></form>
+      <form id="refresh-{{.Path}}" method="post" action="/devices/{{.Path}}/refresh" hidden></form>
     </details>
   </li>
   {{end}}

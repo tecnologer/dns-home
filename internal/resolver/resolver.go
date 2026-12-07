@@ -28,14 +28,17 @@ type Server struct {
 	arp   *arp.NeighbourTable
 	udp   *dns.Client
 	tcp   *dns.Client
+	// tlsProxy is whether the TLS proxy runs; without it HTTPS services resolve to the device.
+	tlsProxy bool
 }
 
-func New(db *store.Store, neigh *arp.NeighbourTable) *Server {
+func New(db *store.Store, neigh *arp.NeighbourTable, tlsProxy bool) *Server {
 	return &Server{
-		store: db,
-		arp:   neigh,
-		udp:   &dns.Client{Net: "udp", Timeout: udpTimeout},
-		tcp:   &dns.Client{Net: "tcp", Timeout: tcpTimeout},
+		store:    db,
+		arp:      neigh,
+		tlsProxy: tlsProxy,
+		udp:      &dns.Client{Net: "udp", Timeout: udpTimeout},
+		tcp:      &dns.Client{Net: "tcp", Timeout: tcpTimeout},
 	}
 }
 
@@ -112,9 +115,10 @@ func (srv *Server) answerLocal(ctx context.Context, req *dns.Msg, state store.St
 }
 
 // addrFor returns the address to answer for dev. A device with a port is served by the
-// HTTP proxy, so its name resolves to this host's own address as seen by the client.
+// HTTP proxy, or the TLS proxy when it's on, so its name resolves to this host's own
+// address as seen by the client.
 func (srv *Server) addrFor(ctx context.Context, dev store.Device, client netip.Addr) (netip.Addr, bool) {
-	if dev.Port != 0 {
+	if dev.Port != 0 && (!dev.TLS || srv.tlsProxy) {
 		return ownAddr(ctx, client)
 	}
 

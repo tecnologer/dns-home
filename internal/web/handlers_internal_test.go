@@ -95,7 +95,7 @@ func TestWebSetupOnlyFromLocalNetwork(t *testing.T) {
 			req.RemoteAddr = test.remoteAddr
 			rec := httptest.NewRecorder()
 
-			New(states, arp.New(os.DevNull), "dev", t.TempDir()).Handler().ServeHTTP(rec, req)
+			New(states, arp.New(os.DevNull), "dev", t.TempDir(), false).Handler().ServeHTTP(rec, req)
 
 			assert.Equal(t, test.wantStatus, rec.Code)
 		})

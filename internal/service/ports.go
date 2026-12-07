@@ -6,13 +6,33 @@ import (
 	"fmt"
 	"net"
 	"syscall"
+
+	"github.com/urfave/cli/v3"
 )
 
 const (
-	DefaultDNSAddr   = ":53"
-	DefaultProxyAddr = ":80"
-	privilegedPort   = 1024
+	DefaultDNSAddr      = ":53"
+	DefaultProxyAddr    = ":80"
+	DefaultTLSProxyAddr = ":443"
+	privilegedPort      = 1024
 )
+
+// Addrs are the addresses serve listens on. HTTP, Proxy and TLSProxy are optional: "" turns
+// that listener off.
+type Addrs struct {
+	DNS, HTTPS, HTTP, Proxy, TLSProxy string
+}
+
+// FlagAddrs reads the listen addresses that install and serve share from their flags.
+// DNS isn't one of them: install always uses DefaultDNSAddr.
+func FlagAddrs(cmd *cli.Command) Addrs {
+	return Addrs{
+		HTTPS:    cmd.String("https-addr"),
+		HTTP:     cmd.String("http-addr"),
+		Proxy:    cmd.String("proxy-addr"),
+		TLSProxy: cmd.String("tls-proxy-addr"),
+	}
+}
 
 // Listener is one address serve listens on, with the flag that sets it.
 type Listener struct {
@@ -22,6 +42,7 @@ type Listener struct {
 	UDP  bool
 	// Optional listeners can be turned off with an empty flag value.
 	Optional bool
+	example  string // a valid value, for error messages
 }
 
 // ListenError turns a failed listen into a message that says which flag is involved and how to fix it.
@@ -78,21 +99,28 @@ func (lis Listener) Check(ctx context.Context) error {
 	return listener.Close() //nolint:wrapcheck // closing a socket we just opened
 }
 
-// Listeners lists every address serve opens; an empty httpAddr or proxyAddr means that one is off.
-func Listeners(dnsAddr, httpsAddr, httpAddr, proxyAddr string) []Listener {
+// Listeners lists every address serve opens, leaving out the optional ones that are off.
+func Listeners(addrs Addrs) []Listener {
 	listeners := []Listener{
-		{Name: "DNS", Flag: "--dns-addr", Addr: dnsAddr, UDP: true},
-		{Name: "DNS", Flag: "--dns-addr", Addr: dnsAddr},
-		{Name: "web UI", Flag: "--https-addr", Addr: httpsAddr},
+		{Name: "DNS", Flag: "--dns-addr", Addr: addrs.DNS, UDP: true},
+		{Name: "DNS", Flag: "--dns-addr", Addr: addrs.DNS},
+		{Name: "web UI", Flag: "--https-addr", Addr: addrs.HTTPS},
 	}
 
-	if httpAddr != "" {
-		listeners = append(listeners, Listener{Name: "HTTP-to-HTTPS redirect", Flag: "--http-addr", Addr: httpAddr, Optional: true})
-	}
-
-	if proxyAddr != "" {
-		listeners = append(listeners, Listener{Name: "web app proxy", Flag: "--proxy-addr", Addr: proxyAddr, Optional: true})
+	for _, lis := range optionalListeners(addrs) {
+		if lis.Addr != "" {
+			listeners = append(listeners, lis)
+		}
 	}
 
 	return listeners
+}
+
+// optionalListeners lists the listeners that an empty address turns off, on or not.
+func optionalListeners(addrs Addrs) []Listener {
+	return []Listener{
+		{Name: "HTTP-to-HTTPS redirect", Flag: "--http-addr", Addr: addrs.HTTP, Optional: true, example: ":8080"},
+		{Name: "web app proxy", Flag: "--proxy-addr", Addr: addrs.Proxy, Optional: true, example: DefaultProxyAddr},
+		{Name: "HTTPS app proxy", Flag: "--tls-proxy-addr", Addr: addrs.TLSProxy, Optional: true, example: DefaultTLSProxyAddr},
+	}
 }

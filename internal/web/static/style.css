@@ -122,6 +122,8 @@ textarea { resize: vertical; }
 .device > details[open] > summary { background: var(--sunken); }
 .device > details[open] .pill:not(.on) { background: var(--surface); }
 .device .actions { display: inline-flex; align-items: center; gap: 6px; }
+.refresh.busy .i { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
 .toggle { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-weight: 550; }
 .toggle .chevron { transition: transform .15s; }
 .device > details[open] .toggle .chevron { transform: rotate(180deg); }

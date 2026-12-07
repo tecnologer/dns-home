@@ -53,6 +53,11 @@
       });
     }
 
+    // Refresh: spins while the server rescans; the page reloads when it's done.
+    for (const btn of document.querySelectorAll(".device .refresh")) {
+      btn.addEventListener("click", () => btn.classList.add("busy"));
+    }
+
     // Device filter: hides rows whose text doesn't contain the query.
     const filter = document.querySelector("#filter");
     if (filter) {

@@ -59,19 +59,23 @@ type Web struct {
 	version string
 	iconDir string       // uploaded device icons
 	latest  atomic.Value // newest release tag seen, string
+	// tlsProxy is whether HTTPS services open without a port, through the TLS proxy.
+	tlsProxy bool
 }
 
-// New returns the web UI. version is shown on the settings page; iconDir holds uploaded device icons.
-func New(db *store.Store, neigh *arp.NeighbourTable, version, iconDir string) *Web {
+// New returns the web UI. version is shown on the settings page; iconDir holds uploaded device
+// icons; tlsProxy is whether the TLS proxy runs, so HTTPS links need no port.
+func New(db *store.Store, neigh *arp.NeighbourTable, version, iconDir string, tlsProxy bool) *Web {
 	return &Web{
-		store:   db,
-		version: version,
-		iconDir: iconDir,
-		arp:     neigh,
-		hash:    &auth.Hasher{},
-		sess:    auth.NewSessions(),
-		lim:     auth.NewLimiter(),
-		tmpl:    template.Must(template.ParseFS(assets, "templates/*.html")),
+		store:    db,
+		version:  version,
+		iconDir:  iconDir,
+		tlsProxy: tlsProxy,
+		arp:      neigh,
+		hash:     &auth.Hasher{},
+		sess:     auth.NewSessions(),
+		lim:      auth.NewLimiter(),
+		tmpl:     template.Must(template.ParseFS(assets, "templates/*.html")),
 	}
 }
 
@@ -90,6 +94,7 @@ func (web *Web) Handler() http.Handler {
 	mux.HandleFunc("POST /devices", web.auth(web.deviceAdd))
 	mux.HandleFunc("POST /devices/{name}", web.auth(web.deviceEdit))
 	mux.HandleFunc("POST /devices/{name}/delete", web.auth(web.deviceDelete))
+	mux.HandleFunc("POST /devices/{name}/refresh", web.auth(web.deviceRefresh))
 	mux.HandleFunc("GET /settings", web.auth(web.settingsGet))
 	mux.HandleFunc("POST /settings", web.auth(web.settingsPost))
 	mux.HandleFunc("POST /settings/password", web.auth(web.passwordPost))
@@ -410,6 +415,7 @@ type deviceRow struct {
 	IconLabel, PickKind                       string
 	Hue                                       int
 	IsMAC, Failed                             bool
+	TLSProxy                                  bool         // whether HTTPS services open without a port
 	Icons                                     []iconOption // picker choices
 }
 
@@ -421,6 +427,7 @@ type appRow struct {
 	Name, Port, Host, Resolved string
 	Protocol                   store.Protocol
 	Up                         bool
+	tlsProxy                   bool // whether an HTTPS service opens without a port
 }
 
 // protocolOption is one choice of a service row's type select.
@@ -443,6 +450,10 @@ func (app appRow) Protocols() []protocolOption {
 func (app appRow) URL() string {
 	if app.Protocol == store.ProtoHTTP {
 		return "http://" + app.Host
+	}
+
+	if app.Protocol == store.ProtoHTTPS && app.tlsProxy {
+		return "https://" + app.Host
 	}
 
 	if app.Protocol == store.ProtoHTTPS {
@@ -469,6 +480,8 @@ func (web *Web) renderDevices(ctx context.Context, writer http.ResponseWriter, s
 	rows := make([]deviceRow, 0, len(state.Devices))
 	for _, dev := range state.Devices {
 		row := newDeviceRow(dev)
+		row.TLSProxy = web.tlsProxy
+
 		if submitted.OldName == dev.Name {
 			row.Name, row.Target, row.Icon = submitted.Name, submitted.Target, submitted.Icon
 			row.Failed = true
@@ -483,7 +496,7 @@ func (web *Web) renderDevices(ctx context.Context, writer http.ResponseWriter, s
 		for _, svc := range dev.Services {
 			app := appRow{
 				Name: svc.Name, Port: strconv.Itoa(int(svc.Port)), Protocol: svc.Protocol,
-				Host: dev.ServiceHost(svc) + "." + state.Domain,
+				Host: dev.ServiceHost(svc) + "." + state.Domain, tlsProxy: web.tlsProxy,
 			}
 			if online {
 				app.Resolved = netip.AddrPortFrom(addr, svc.Port).String()
@@ -505,7 +518,7 @@ func (web *Web) renderDevices(ctx context.Context, writer http.ResponseWriter, s
 
 	web.render(writer, status, "devices.html", map[string]any{
 		"Title": "Devices", "Nav": true, "Error": errMsg, "Domain": state.Domain, "Devices": rows,
-		"New": newDeviceInput(submitted), "AddOpen": len(rows) == 0 || (errMsg != "" && submitted.OldName == ""),
+		"New": newDeviceInput(submitted, web.tlsProxy), "AddOpen": len(rows) == 0 || (errMsg != "" && submitted.OldName == ""),
 	})
 }
 
@@ -593,8 +606,9 @@ func (row deviceRow) FormRows() []appRow {
 }
 
 // newDeviceInput returns what the add form shows: the submitted values if it was the add form that failed.
-func newDeviceInput(submitted deviceInput) deviceRow {
-	row := deviceRow{Icons: builtinIcons()}
+// tlsProxy picks the services help text.
+func newDeviceInput(submitted deviceInput, tlsProxy bool) deviceRow {
+	row := deviceRow{Icons: builtinIcons(), TLSProxy: tlsProxy}
 	if submitted.OldName == "" {
 		row.Name, row.Target, row.Rows, row.Icon = submitted.Name, submitted.Target, submitted.Rows, submitted.Icon
 	}
@@ -751,6 +765,22 @@ func checkServiceNames(state *store.State, dev store.Device, skip int) error {
 	}
 
 	return nil
+}
+
+// deviceRefresh rescans the network for a MAC device, to find its current IP, then sends the
+// browser back to the devices page, which probes the services again as it renders.
+func (web *Web) deviceRefresh(writer http.ResponseWriter, req *http.Request) {
+	dev, idx := web.store.Snapshot().FindDevice(req.PathValue("name"))
+	if idx < 0 {
+		http.NotFound(writer, req)
+		return
+	}
+
+	if dev.MAC != "" {
+		web.arp.Rescan(req.Context())
+	}
+
+	http.Redirect(writer, req, "/", http.StatusSeeOther)
 }
 
 func (web *Web) deviceDelete(writer http.ResponseWriter, req *http.Request) {

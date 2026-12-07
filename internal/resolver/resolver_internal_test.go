@@ -30,7 +30,7 @@ type dnsCase struct {
 func TestServerByIP(t *testing.T) {
 	t.Parallel()
 
-	runDNSCases(t, startResolver(t), []dnsCase{
+	runDNSCases(t, startResolver(t, true), []dnsCase{
 		{
 			name:   "fixed_ip",
 			qname:  "nas.home.arpa.",
@@ -95,7 +95,7 @@ func TestServerLocalAnswersAreAuthoritative(t *testing.T) {
 	req.SetQuestion("nas.home.arpa.", dns.TypeA)
 
 	client := &dns.Client{}
-	resp, _, err := client.ExchangeContext(t.Context(), req, startResolver(t))
+	resp, _, err := client.ExchangeContext(t.Context(), req, startResolver(t, true))
 	require.NoError(t, err)
 	assert.True(t, resp.Authoritative, "dns-home owns the local domain")
 	assert.True(t, resp.RecursionAvailable, "dns-home forwards everything else")
@@ -112,7 +112,7 @@ func TestOwnAddrWithoutClient(t *testing.T) {
 func TestServerByMAC(t *testing.T) {
 	t.Parallel()
 
-	runDNSCases(t, startResolver(t), []dnsCase{
+	runDNSCases(t, startResolver(t, true), []dnsCase{
 		{
 			name:   "mac_in_arp_table",
 			qname:  "laptop.home.arpa.",
@@ -140,7 +140,7 @@ func TestServerService(t *testing.T) {
 	t.Parallel()
 
 	// A device with a port resolves to this host, as seen from the client (127.0.0.1 here).
-	runDNSCases(t, startResolver(t), []dnsCase{
+	runDNSCases(t, startResolver(t, true), []dnsCase{
 		{
 			name:   "service_with_domain",
 			qname:  "moonraker.nas.home.arpa.",
@@ -171,10 +171,47 @@ func TestServerService(t *testing.T) {
 	})
 }
 
+func TestServerHTTPSService(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		tlsProxy bool
+		answer   string
+	}{
+		{
+			name:     "tls_proxy_on_resolves_to_this_host",
+			tlsProxy: true,
+			answer:   "127.0.0.1",
+		},
+		{
+			name:     "tls_proxy_off_resolves_to_the_device",
+			tlsProxy: false,
+			answer:   "192.168.1.10",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			runDNSCases(t, startResolver(t, test.tlsProxy), []dnsCase{
+				{
+					name:   "https_service",
+					qname:  "web.nas.home.arpa.",
+					qtype:  dns.TypeA,
+					rcode:  dns.RcodeSuccess,
+					answer: test.answer,
+				},
+			})
+		})
+	}
+}
+
 func TestServerNotFound(t *testing.T) {
 	t.Parallel()
 
-	runDNSCases(t, startResolver(t), []dnsCase{
+	runDNSCases(t, startResolver(t, true), []dnsCase{
 		{
 			name:  "zone_apex",
 			qname: "home.arpa.",
@@ -199,7 +236,7 @@ func TestServerNotFound(t *testing.T) {
 func TestServerForward(t *testing.T) {
 	t.Parallel()
 
-	runDNSCases(t, startResolver(t), []dnsCase{
+	runDNSCases(t, startResolver(t, true), []dnsCase{
 		{
 			name:   "forwarded",
 			qname:  "example.com.",
@@ -226,7 +263,7 @@ func TestServerUpstreamDown(t *testing.T) {
 		return nil
 	}))
 
-	addr := startDNS(t, New(states, arp.New(os.DevNull)))
+	addr := startDNS(t, New(states, arp.New(os.DevNull), true))
 
 	runDNSCases(t, addr, []dnsCase{
 		{
@@ -279,7 +316,7 @@ func TestParsePTR(t *testing.T) {
 }
 
 // startResolver starts a resolver with test devices, the ARP fixture and a stub upstream answering 9.9.9.9.
-func startResolver(t *testing.T) string {
+func startResolver(t *testing.T, tlsProxy bool) string {
 	t.Helper()
 
 	upstream := startDNS(t, dns.HandlerFunc(func(writer dns.ResponseWriter, req *dns.Msg) {
@@ -298,7 +335,7 @@ func startResolver(t *testing.T) string {
 		state.Upstreams = []string{upstream}
 		state.Devices = []store.Device{
 			{Name: "moonraker.nas", IP: "192.168.1.10", Port: 7125}, // before nas: PTR must skip it
-			{Name: "nas", IP: "192.168.1.10"},
+			{Name: "nas", IP: "192.168.1.10", Services: []store.Service{{Name: "web", Port: 8443, Protocol: store.ProtoHTTPS}}},
 			{Name: "laptop", MAC: "aa:bb:cc:dd:ee:ff"}, // present in arpFixture
 			{Name: "phone", MAC: "de:ad:be:ef:00:01"},  // not on the network
 			{Name: "v6box", IP: "fd00::5"},
@@ -307,7 +344,7 @@ func startResolver(t *testing.T) string {
 		return nil
 	}))
 
-	return startDNS(t, New(states, arp.New(arpPath)))
+	return startDNS(t, New(states, arp.New(arpPath), tlsProxy))
 }
 
 func runDNSCases(t *testing.T, addr string, cases []dnsCase) {
