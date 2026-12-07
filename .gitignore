@@ -1,0 +1,6 @@
+.idea/
+.claude/
+.metrics/
+tmp/
+target/
+dns-home
