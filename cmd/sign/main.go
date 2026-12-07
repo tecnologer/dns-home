@@ -70,6 +70,11 @@ func sign(_ context.Context, cmd *cli.Command) error {
 		return errors.New("missing FILE argument")
 	}
 
+	// An unset Actions secret expands to "", which still satisfies Required.
+	if cmd.String("key") == "" {
+		return errors.New("--key is empty: is the RELEASE_SIGNING_KEY secret set?")
+	}
+
 	seed, err := base64.StdEncoding.DecodeString(cmd.String("key"))
 	if err != nil || len(seed) != ed25519.SeedSize {
 		return errors.New("--key must be the base64 private key printed by genkey")

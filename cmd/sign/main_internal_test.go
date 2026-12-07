@@ -52,6 +52,11 @@ func TestSignRejects(t *testing.T) {
 			wantErr: "missing FILE argument",
 		},
 		{
+			name:    "key_empty",
+			args:    []string{"--key", "", missing},
+			wantErr: "--key is empty: is the RELEASE_SIGNING_KEY secret set?",
+		},
+		{
 			name:    "key_not_base64",
 			args:    []string{"--key", "not base64!", missing},
 			wantErr: "--key must be the base64 private key printed by genkey",
