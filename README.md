@@ -286,6 +286,22 @@ nmcli -g IP4.DNS dev show enp6s0         # Linux with NetworkManager; put your i
 
 Devices only pick up the router's new DNS setting when they renew their DHCP lease. Some routers give reserved addresses an infinite lease, so those devices never renew on their own, even on a wired connection. Reconnect them once: on Linux, run `nmcli con up "Wired connection 1"` (`nmcli con show --active` lists the names), or unplug the cable and plug it back in. If the server is a public one like `1.1.1.1`, remove it from the router's second DNS field, as explained in [Using a PC instead of a Pi](#using-a-pc-instead-of-a-pi).
 
+**On a Mac, local names fail but `dig @<pi-ip>` works.** A VPN, or "DNS settings" under System Settings → Network → VPN & Filters (installed by apps like WARP, NextDNS or AdGuard), sends every lookup to its own server, which doesn't know your local domain. `dig @<pi-ip>` asks the Pi directly, so it still works. `dscacheutil` uses the same lookup path as other apps, so it shows the failure:
+
+```sh
+dscacheutil -q host -a name nas.home.arpa   # prints nothing when it fails
+```
+
+Tell macOS to send only your local domain to the Pi. Name the file after the domain set in dns-home:
+
+```sh
+sudo mkdir -p /etc/resolver
+echo "nameserver <pi-ip>" | sudo tee /etc/resolver/home.arpa
+sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder
+```
+
+Everything else keeps going through the VPN or DNS app. Away from home, only local names fail. Some corporate VPNs force all DNS through themselves and ignore this file. Don't use `.local` as the domain: macOS sends `.local` names only to multicast DNS (Bonjour), never to a DNS server.
+
 ## Running locally
 
 You don't need a Pi or root to try it. Running a bare `dns-home` uses the service's defaults (port 53, `/var/lib/dns-home`), and those fail as a normal user. Use high ports and a throwaway state directory instead:
