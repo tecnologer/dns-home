@@ -1,0 +1,390 @@
+package store
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+const (
+	DefaultStateDir = "/var/lib/dns-home"
+	defaultDomain   = "home.arpa"
+	macLen          = 6
+	dnsPort         = 53
+	maxNameLen      = 200 // leaves room for the domain within DNS's 253-character limit
+)
+
+// Device is a name that resolves to an IP, or to whatever IP a MAC address has right now.
+// A device with a Port is a web app: its name resolves to dns-home itself, and the HTTP
+// proxy forwards requests for it to the device's address and that port. Only Lookup sets
+// Port, for a device's Services; state files from before Services may still hold one.
+type Device struct {
+	Name string `json:"name"`
+	IP   string `json:"ip,omitempty"`
+	MAC  string `json:"mac,omitempty"`
+	Port uint16 `json:"port,omitempty"`
+	// Icon is a built-in icon name or an uploaded image file name; "" shows the name's initial.
+	Icon string `json:"icon,omitempty"`
+	// Services are web apps on the device, each reachable as <service>.<device>.
+	Services []Service `json:"services,omitempty"`
+}
+
+// Service is a web app on its device's address at Port, named <Name>.<device>.
+type Service struct {
+	Name string `json:"name"`
+	Port uint16 `json:"port"`
+}
+
+// ServiceHost returns the name svc answers to, without the domain.
+func (dev Device) ServiceHost(svc Service) string {
+	return svc.Name + "." + dev.Name
+}
+
+// asService returns the device svc is served as: dev's address with svc's name and port.
+func (dev Device) asService(svc Service) Device {
+	return Device{Name: dev.ServiceHost(svc), IP: dev.IP, MAC: dev.MAC, Port: svc.Port, Icon: dev.Icon}
+}
+
+// Addr returns the device's current address, using lookupMAC for MAC devices.
+func (dev Device) Addr(lookupMAC func(mac string) (netip.Addr, bool)) (netip.Addr, bool) {
+	if dev.MAC != "" {
+		return lookupMAC(dev.MAC)
+	}
+
+	addr, err := netip.ParseAddr(dev.IP)
+
+	return addr, err == nil
+}
+
+type Admin struct {
+	PasswordHash string `json:"password_hash"`
+	TOTPSecret   string `json:"totp_secret"`
+	LastTOTPStep int64  `json:"last_totp_step"`
+}
+
+type State struct {
+	Domain    string   `json:"domain"`
+	Upstreams []string `json:"upstreams"`
+	Devices   []Device `json:"devices"`
+	Admin     *Admin   `json:"admin,omitempty"`
+}
+
+func (st State) clone() State {
+	copied := st
+	copied.Devices = slices.Clone(st.Devices)
+	copied.Upstreams = slices.Clone(st.Upstreams)
+
+	for idx := range copied.Devices {
+		copied.Devices[idx].Services = slices.Clone(copied.Devices[idx].Services)
+	}
+
+	if st.Admin != nil {
+		admin := *st.Admin
+		copied.Admin = &admin
+	}
+
+	return copied
+}
+
+func (st State) FindDevice(name string) (Device, int) {
+	for idx, dev := range st.Devices {
+		if dev.Name == name {
+			return dev, idx
+		}
+	}
+
+	return Device{}, -1
+}
+
+// Lookup returns the device a host name refers to: NAME.<domain>, or NAME on its own.
+// A service SVC of device DEV is returned as a device called SVC.DEV with the service's port.
+// Case and a trailing dot are ignored.
+func (st State) Lookup(host string) (Device, bool) {
+	name := strings.ToLower(strings.TrimSuffix(host, "."))
+	name = strings.TrimSuffix(name, "."+st.Domain)
+
+	if dev, idx := st.FindDevice(name); idx >= 0 {
+		return dev, true
+	}
+
+	svcName, devName, _ := strings.Cut(name, ".")
+
+	dev, idx := st.FindDevice(devName)
+	if idx < 0 {
+		return Device{}, false
+	}
+
+	for _, svc := range dev.Services {
+		if svc.Name == svcName {
+			return dev.asService(svc), true
+		}
+	}
+
+	return Device{}, false
+}
+
+// Store keeps the whole state in memory and persists every change to a JSON file.
+type Store struct {
+	mu   sync.RWMutex
+	path string
+	st   State
+}
+
+func Open(path string) (*Store, error) {
+	store := &Store{path: path}
+
+	data, err := os.ReadFile(path)
+
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return nil, fmt.Errorf("reading state: %w", err)
+	default:
+		if err := json.Unmarshal(data, &store.st); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+	}
+
+	if store.st.Domain == "" {
+		store.st.Domain = defaultDomain
+	}
+
+	if len(store.st.Upstreams) == 0 {
+		store.st.Upstreams = []string{"1.1.1.1:53", "8.8.8.8:53"}
+	}
+
+	return store, nil
+}
+
+func (store *Store) Snapshot() State {
+	store.mu.RLock()
+	defer store.mu.RUnlock()
+
+	return store.st.clone()
+}
+
+func (store *Store) HasAdmin() bool {
+	store.mu.RLock()
+	defer store.mu.RUnlock()
+
+	return store.st.Admin != nil
+}
+
+// Update applies fn to a copy of the state and saves it; on any error nothing changes.
+func (store *Store) Update(fn func(*State) error) error {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+
+	next := store.st.clone()
+	if err := fn(&next); err != nil {
+		return err
+	}
+
+	if err := writeAtomic(store.path, next); err != nil {
+		return fmt.Errorf("saving state: %w", err)
+	}
+
+	store.st = next
+
+	return nil
+}
+
+func writeAtomic(path string, state State) error {
+	data, err := json.MarshalIndent(state, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encoding: %w", err)
+	}
+
+	file, err := os.CreateTemp(filepath.Dir(path), ".state-*") // created with mode 0600
+	if err != nil {
+		return fmt.Errorf("creating temp file: %w", err)
+	}
+
+	defer func() { _ = os.Remove(file.Name()) }() // no-op after a successful rename
+
+	if err := writeDurably(file, data); err != nil {
+		return err
+	}
+
+	if err := os.Rename(file.Name(), path); err != nil {
+		return fmt.Errorf("replacing %s: %w", path, err)
+	}
+
+	return nil
+}
+
+// writeDurably writes data, flushes it to disk and closes file, so a rename after it can't publish a torn file.
+func writeDurably(file *os.File, data []byte) error {
+	if _, err := file.Write(data); err != nil {
+		_ = file.Close()
+		return fmt.Errorf("writing: %w", err)
+	}
+
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		return fmt.Errorf("syncing: %w", err)
+	}
+
+	if err := file.Close(); err != nil {
+		return fmt.Errorf("closing: %w", err)
+	}
+
+	return nil
+}
+
+var labelRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+var errName = errors.New("name must be letters, digits or hyphens, optionally in dot-separated parts like moonraker.k1c")
+
+// NewDevice validates a name, a target that is either an IP or a MAC address, and optional
+// services, one "NAME PORT" per line.
+func NewDevice(name, target, services string) (Device, error) {
+	dev := Device{Name: strings.ToLower(strings.Trim(strings.TrimSpace(name), "."))}
+	if err := validName(dev.Name); err != nil {
+		return dev, err
+	}
+
+	var err error
+
+	if dev.Services, err = parseServices(services, dev.Name); err != nil {
+		return dev, err
+	}
+
+	dev.IP, dev.MAC, err = parseTarget(strings.TrimSpace(target))
+
+	return dev, err
+}
+
+// parseServices parses one "NAME PORT" (or "NAME:PORT") per line, skipping blank lines.
+func parseServices(raw, devName string) ([]Service, error) {
+	var services []Service
+
+	for line := range strings.Lines(raw) {
+		fields := strings.Fields(strings.ReplaceAll(line, ":", " "))
+
+		switch {
+		case len(fields) == 0:
+			continue
+		case len(fields) != 2: // NAME and PORT
+			return nil, fmt.Errorf("web app %q must be NAME PORT, like moonraker 7125", strings.TrimSpace(line))
+		}
+
+		svc := Service{Name: strings.ToLower(fields[0])}
+		if !labelRe.MatchString(svc.Name) || len(svc.Name)+1+len(devName) > maxNameLen {
+			return nil, fmt.Errorf("web app name %q must be letters, digits or hyphens", fields[0])
+		}
+
+		if slices.ContainsFunc(services, func(other Service) bool { return other.Name == svc.Name }) {
+			return nil, fmt.Errorf("web app %q is listed twice", svc.Name)
+		}
+
+		port, err := parsePort(fields[1])
+		if err != nil {
+			return nil, fmt.Errorf("web app %s: %w", svc.Name, err)
+		}
+
+		svc.Port = port
+		services = append(services, svc)
+	}
+
+	return services, nil
+}
+
+func validName(name string) error {
+	if name == "" || len(name) > maxNameLen {
+		return errName
+	}
+
+	for label := range strings.SplitSeq(name, ".") {
+		if !labelRe.MatchString(label) {
+			return errName
+		}
+	}
+
+	return nil
+}
+
+// parsePort parses a port from 1 to 65535.
+func parsePort(raw string) (uint16, error) {
+	port, err := strconv.ParseUint(raw, 10, 16)
+	if err != nil || port == 0 {
+		return 0, errors.New("port must be a number from 1 to 65535")
+	}
+
+	return uint16(port), nil
+}
+
+// parseTarget returns the target as a normalised IP or MAC address; exactly one is set.
+func parseTarget(target string) (string, string, error) {
+	if hw, err := net.ParseMAC(target); err == nil {
+		if len(hw) != macLen {
+			return "", "", errors.New("MAC address must have 6 bytes, like aa:bb:cc:dd:ee:ff")
+		}
+
+		return "", hw.String(), nil
+	}
+
+	addr, err := netip.ParseAddr(target)
+	if err != nil || addr.Zone() != "" {
+		return "", "", errors.New("target must be an IP address or a MAC address")
+	}
+
+	return addr.Unmap().String(), "", nil
+}
+
+func (dev Device) Target() string {
+	if dev.MAC != "" {
+		return dev.MAC
+	}
+
+	return dev.IP
+}
+
+func NormalizeDomain(raw string) (string, error) {
+	domain := strings.ToLower(strings.Trim(strings.TrimSpace(raw), "."))
+	if domain == "" {
+		return "", errors.New("domain is required")
+	}
+
+	for label := range strings.SplitSeq(domain, ".") {
+		if !labelRe.MatchString(label) {
+			return "", fmt.Errorf("invalid domain label %q", label)
+		}
+	}
+
+	return domain, nil
+}
+
+// NormalizeUpstreams parses a comma/space separated list of IP[:port] upstream servers.
+func NormalizeUpstreams(raw string) ([]string, error) {
+	var out []string
+
+	for field := range strings.FieldsSeq(strings.ReplaceAll(raw, ",", " ")) {
+		if addrPort, err := netip.ParseAddrPort(field); err == nil {
+			out = append(out, addrPort.String())
+			continue
+		}
+
+		addr, err := netip.ParseAddr(strings.Trim(field, "[]"))
+		if err != nil {
+			return nil, fmt.Errorf("upstream %q must be an IP address with optional :port", field)
+		}
+
+		out = append(out, netip.AddrPortFrom(addr, dnsPort).String())
+	}
+
+	if len(out) == 0 {
+		return nil, errors.New("at least one upstream server is required")
+	}
+
+	return out, nil
+}
