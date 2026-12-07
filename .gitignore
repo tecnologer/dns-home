@@ -3,5 +3,5 @@
 .metrics/
 tmp/
 target/
-dns-home
+/dns-home
 dist/
