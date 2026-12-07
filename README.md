@@ -1,0 +1,278 @@
+<p align="center"><img src="docs/banner.png" alt="dns-home: names for every device on your home network" width="800"></p>
+
+# <img src="docs/icon.svg" alt="" width="32" height="32"> dns-home
+
+DNS server for your home network, made for a Raspberry Pi. Give each device a name (`nas.home.arpa`, `printer.home.arpa`) that points to a fixed IP, or to a MAC address. With a MAC address, the name follows the device even when its IP changes. Every other name (google.com, …) is forwarded to an upstream DNS server. A web UI, protected by a password and a two-factor code, is where you manage it all.
+
+## Contents
+
+- [Requirements](#requirements)
+- [Install](#install)
+  - [1. Create the admin account](#1-create-the-admin-account)
+  - [2. Add your devices](#2-add-your-devices)
+  - [3. Point your network at the Pi](#3-point-your-network-at-the-pi)
+- [Using a PC instead of a Pi](#using-a-pc-instead-of-a-pi)
+- [macOS and Windows (not tested)](#macos-and-windows-not-tested)
+- [Update](#update)
+- [Uninstall](#uninstall)
+- [Day-to-day](#day-to-day)
+- [Ports](#ports)
+- [Troubleshooting](#troubleshooting)
+- [Running locally](#running-locally)
+- [Building from source](#building-from-source)
+
+## Requirements
+
+- A Raspberry Pi (any model) running Raspberry Pi OS, Ubuntu or another Linux distribution with systemd
+- A fixed IP for the Pi on your network (a DHCP reservation on your router is easiest)
+- An authenticator app on your phone (Aegis, Google Authenticator, 1Password, …)
+
+## Install
+
+On the Pi, run:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/tecnologer/dns-home/main/install.sh | sudo sh
+```
+
+This command:
+- downloads the latest release for your Pi and verifies its checksum;
+- installs it to `/usr/local/bin/dns-home`;
+- creates a `dns-home` system user;
+- installs a systemd service that starts on every boot. If systemd-resolved is running (as on Ubuntu), it turns off its port-53 listener so dns-home can use the port.
+
+When it finishes, it prints something like:
+
+```
+Finish setup at: https://192.168.1.2:8443/setup
+Your browser will warn about the self-signed certificate. Its SHA-256 fingerprint is:
+  11:65:B2:4C:...
+```
+
+### 1. Create the admin account
+
+Open the printed URL from a device on the same network. Your browser will show a certificate warning. That's expected, because the Pi signs its own certificate. To be sure you're talking to your Pi, compare the fingerprint shown in the browser's certificate details with the one `install` printed, then continue.
+
+On the setup page:
+
+1. Choose a password of at least 12 characters.
+2. Scan the QR code with your authenticator app.
+3. Enter the 6-digit code from the app.
+
+You can only do this once, from your local network.
+
+**Note:** each code can only be used once. If you log out right after setup, wait for the app to show a new code before logging in again.
+
+### 2. Add your devices
+
+On the **Devices** page, give each device a name and a target:
+
+| Target | Use it for |
+| --- | --- |
+| IP address, e.g. `192.168.1.20` | devices with a fixed IP |
+| MAC address, e.g. `aa:bb:cc:dd:ee:ff` | devices whose IP changes. dns-home finds the current IP on the network. |
+
+Each device then resolves as `NAME.home.arpa` and as plain `NAME`. You can change the domain under **Settings**.
+
+Names can have several parts, such as `moonraker.k1c`. Use this to name the web apps running on a device.
+
+#### Web apps on a port
+
+DNS only maps names to IP addresses, never to ports. To make a name open a specific port, fill in the **Port** field. For example, for the Moonraker API on a Creality K1C printer:
+
+| Name | Target | Port |
+| --- | --- | --- |
+| `k1c` | `aa:bb:cc:dd:ee:ff` | |
+| `moonraker.k1c` | `aa:bb:cc:dd:ee:ff` | `7125` |
+
+`http://moonraker.k1c.home.arpa` then opens the printer's port 7125. A name with a port resolves to dns-home itself, and dns-home's proxy on port 80 forwards each request to the device's current IP and that port. Websockets work through it.
+
+The proxy has some limits:
+- **HTTP only.** It doesn't handle HTTPS, SSH or any other protocol.
+- **Requests come from dns-home's IP.** Apps that allow clients by IP see the requests coming from the dns-home machine, not from your device. Moonraker is one of these: add the dns-home machine's IP to `trusted_clients` in `moonraker.conf`.
+
+### 3. Point your network at the Pi
+
+In your router's DHCP settings, set the **DNS server** to the Pi's IP. Devices pick up the change when they renew their DHCP lease; reconnecting to Wi-Fi does it right away.
+
+To try it before changing the router, run this from any computer, replacing `192.168.1.2` with your Pi's IP (the one `install` printed in the setup URL):
+
+```sh
+dig @192.168.1.2 nas.home.arpa
+```
+
+## Using a PC instead of a Pi
+
+Any Linux computer with systemd works the same way; there's an `amd64` release. For macOS and Windows, see [below](#macos-and-windows-not-tested).
+
+1. **Give the computer a fixed IP.** Add a DHCP reservation for it on the router.
+2. **Check that nothing else is using port 53:**
+
+   ```sh
+   sudo ss -lntup 'sport = :53'
+   ```
+
+   systemd-resolved is handled by `install`. Anything else, such as dnsmasq from libvirt or NetworkManager, or Docker DNS, has to be stopped first.
+
+   A PC is more likely than a Pi to already run something on 8443 or 8080. If it does, you don't have to stop it; see [Ports](#ports) to give dns-home other ones.
+3. **Install.** Use the same one-line command as on a Pi. Or, before any release exists, build from a checkout and install that:
+
+   ```sh
+   go build -o dns-home ./cmd/dns-home && sudo ./dns-home install
+   ```
+
+4. **Open the firewall** for DNS from your LAN, and for the web UI if you want to manage it from other devices:
+
+   ```sh
+   sudo ufw allow 53 && sudo ufw allow 8443/tcp && sudo ufw allow 80/tcp                                      # ufw
+   sudo firewall-cmd --permanent --add-service=dns --add-port=8443/tcp --add-service=http && sudo firewall-cmd --reload  # firewalld
+   ```
+
+5. **Test from another device** before touching the router: `dig @<pc-ip> example.com`.
+6. **Point the router at it.** Follow step 3 above, using the PC's IP.
+7. **Turn off sleep and suspend.** While the PC is asleep or off, no device on your network can resolve any name.
+
+If the router lets you set a second DNS server, you might be tempted to add a public one like `1.1.1.1` as a fallback. Clients use both servers at random, though, so local names would stop working some of the time. Leave the second field empty, or set it to the same PC.
+
+## macOS and Windows (not tested)
+
+> **Not tested.** These builds compile and pass the unit tests, but nobody has run them on a real Mac or Windows machine yet. Linux is the supported platform. Reports and fixes are welcome.
+
+Releases include `dns-home-darwin-arm64`, `dns-home-darwin-amd64` and `dns-home-windows-amd64.exe`. Only `serve` works: `install`, `uninstall` and `update` need systemd, so they refuse to run. Start it yourself, and keep it running however you like (launchd, Task Scheduler, NSSM, …):
+
+```sh
+sudo ./dns-home-darwin-arm64 serve --state-dir ~/dns-home        # macOS
+dns-home-windows-amd64.exe serve --state-dir C:\dns-home          # Windows, from an Administrator prompt
+```
+
+- Port 53 needs root on macOS and an Administrator prompt on Windows. Let it through the firewall too.
+- Devices added by MAC address are found with `arp -a` instead of `/proc/net/arp`.
+- To update, download the new release and replace the file.
+
+## Update
+
+```sh
+dns-home update --check   # see if a new version exists
+sudo dns-home update      # install it
+```
+
+The update is only installed if its signature checks out. The service then restarts. If the new version fails to start, the previous one is restored automatically. The **Settings** page also shows when an update is available.
+
+## Uninstall
+
+```sh
+sudo dns-home uninstall          # keeps your devices and admin account
+sudo dns-home uninstall --purge  # deletes everything
+```
+
+Before uninstalling, point your router's DNS setting back to what it was. Otherwise your network loses DNS.
+
+## Day-to-day
+
+```sh
+systemctl status dns-home     # is it running?
+journalctl -u dns-home -f     # logs, including failed logins
+sudo systemctl restart dns-home
+```
+
+Settings live in `/var/lib/dns-home/`:
+- `state.json` holds devices, settings and the admin account.
+- `cert.pem` and `key.pem` are the web UI certificate.
+
+**Forgot your password or lost your authenticator?** Stop the service, remove the `admin` entry from `state.json`, then start the service and go through `/setup` again. Your devices are kept.
+
+```sh
+sudo apt install -y jq
+sudo systemctl stop dns-home
+sudo sh -c 'jq "del(.admin)" /var/lib/dns-home/state.json > /tmp/s && install -m 600 -o dns-home -g dns-home /tmp/s /var/lib/dns-home/state.json && rm /tmp/s'
+sudo systemctl start dns-home
+```
+
+## Ports
+
+| Port | Purpose |
+| --- | --- |
+| 53/udp, 53/tcp | DNS |
+| 8443/tcp | web UI (HTTPS) |
+| 8080/tcp | redirects to HTTPS (optional) |
+| 80/tcp | proxy for [web apps on a port](#web-apps-on-a-port) (optional) |
+
+Port 53 can't change, because that's the port routers and clients ask for DNS on. The web ports can:
+
+```sh
+sudo dns-home install --https-addr :9443   # different web UI port
+sudo dns-home install --http-addr :8081    # different redirect port
+sudo dns-home install --http-addr=         # no redirect at all
+sudo dns-home install --proxy-addr=        # no web app proxy (port 80 stays free)
+```
+
+Moving the proxy off port 80 (`--proxy-addr :8000`) also works, but then every web app URL needs that port, as in `http://moonraker.k1c.home.arpa:8000`.
+
+If port 80 is taken when the service starts, for example after an update, the proxy logs an error and DNS keeps working.
+
+Running `install` again with different flags rewrites the service; your devices and admin account are kept. Before it starts anything, `install` checks that every port it needs is free. If one is taken, it stops and tells you which port it is and which flag changes it, and nothing is installed.
+
+## Troubleshooting
+
+**Start with the logs.** They say why the service stopped:
+
+```sh
+systemctl status dns-home
+journalctl -u dns-home -n 30 --no-pager
+```
+
+If `systemctl status` shows `activating (auto-restart)` and a growing restart counter, the service is crashing on start and systemd keeps retrying. The reason is in the log lines just before each `Main process exited`.
+
+**`port N (--flag) is already used by another program`**: another program has that port. To see which one:
+
+```sh
+sudo ss -lntup 'sport = :8080'   # put your port here
+```
+
+Then either stop that program, or leave it running and move dns-home off the port by running `install` again with the flag named in the message. For example, if something of yours already uses 8080:
+
+```sh
+sudo dns-home install --http-addr :8081    # or --http-addr= to drop the redirect
+```
+
+For port 53, see step 2 of [Using a PC instead of a Pi](#using-a-pc-instead-of-a-pi): the usual cause is dnsmasq or Docker DNS, and dns-home can't share that port.
+
+**`port N (--flag) is below 1024 and needs root`**: you ran `dns-home` by hand as a normal user. To try it out, use the high ports in [Running locally](#running-locally). The installed service is allowed to use port 53 without being root.
+
+**`opening state: ... permission denied`**: you ran `dns-home` by hand, so it used the service's state directory `/var/lib/dns-home`, which only the `dns-home` user can read. Pass `--state-dir ./tmp`, as shown in [Running locally](#running-locally).
+
+**The browser can't reach the setup page.** Check that the service is running (above), that the firewall allows 8443/tcp (step 4 of [Using a PC instead of a Pi](#using-a-pc-instead-of-a-pi)), and that you're on the same network. `/setup` only answers private IPs.
+
+## Running locally
+
+You don't need a Pi or root to try it. Running a bare `dns-home` uses the service's defaults (port 53, `/var/lib/dns-home`), and those fail as a normal user. Use high ports and a throwaway state directory instead:
+
+```sh
+go test -race ./...        # unit tests
+golangci-lint run ./...    # lint, must report 0 issues
+
+go run ./cmd/dns-home serve \
+  --dns-addr 127.0.0.1:15353 \
+  --https-addr 127.0.0.1:18443 \
+  --http-addr 127.0.0.1:18080 \
+  --state-dir ./tmp
+```
+
+Then, in another terminal:
+
+```sh
+dig @127.0.0.1 -p 15353 example.com          # forwarded upstream
+dig @127.0.0.1 -p 15353 nope.home.arpa       # NXDOMAIN until you add "nope"
+```
+
+Open https://localhost:18443/setup, accept the self-signed certificate, and create the admin account with your authenticator app. Devices you add show up in `dig` straight away, for example `dig @127.0.0.1 -p 15353 laptop.home.arpa`. Delete `./tmp` to start over.
+
+Port 5353 is usually taken by mDNS, which is why these examples use 15353. MAC-based devices only resolve if the machine you run on can see them in its ARP table (`/proc/net/arp` on Linux, `arp -a` on macOS and Windows).
+
+## Building from source
+
+```sh
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o dns-home ./cmd/dns-home           # 64-bit Raspberry Pi OS
+GOOS=linux GOARCH=arm GOARM=6 CGO_ENABLED=0 go build -o dns-home ./cmd/dns-home     # 32-bit, any Pi
+scp dns-home pi@raspberrypi.local: && ssh pi@raspberrypi.local sudo ./dns-home install
+```
