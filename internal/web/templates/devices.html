@@ -35,12 +35,13 @@
           <details class="confirm">
             <summary class="btn ghost danger"><svg class="i"><use href="/static/icons.svg#ui-trash"/></svg>Delete…</summary>
             <span>Delete <strong>{{.Path}}</strong>? Its name will stop resolving.</span>
-            <button formaction="/devices/{{.Path}}/delete" formnovalidate class="btn danger">Yes, delete</button>
+            <button form="delete-{{.Path}}" class="btn danger">Yes, delete</button>
           </details>
           <a class="btn ghost cancel" href="/">Cancel</a>
           <button class="btn primary">Save changes</button>
         </div>
       </form>
+      <form id="delete-{{.Path}}" method="post" action="/devices/{{.Path}}/delete" hidden></form>
     </details>
   </li>
   {{end}}

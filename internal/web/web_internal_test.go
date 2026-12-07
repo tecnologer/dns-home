@@ -297,6 +297,10 @@ func TestWebDevicesLifecycle(t *testing.T) {
 	assert.Contains(t, body, `name="svc_port" value="4408"`)
 	assert.Contains(t, body, `href="http://fluidd.laptop.home.arpa"`)
 	assert.Contains(t, body, "<code>192.168.1.30:4408</code>")
+	// Enter submits a form through its first submit button, so delete must
+	// live in its own form, not as a formaction inside the edit form.
+	assert.NotContains(t, body, "formaction")
+	assert.Contains(t, body, `<form id="delete-laptop" method="post" action="/devices/laptop/delete"`)
 
 	resp, body = web.post("/devices/laptop/delete", nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
