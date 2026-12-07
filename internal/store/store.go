@@ -20,11 +20,78 @@ const (
 	defaultDomain   = "home.arpa"
 	macLen          = 6
 	dnsPort         = 53
-	maxNameLen      = 200 // leaves room for the domain within DNS's 253-character limit
+	maxNameLen      = 200      // leaves room for the domain within DNS's 253-character limit
+	legacyDirect    = "direct" // what NAME PORT lines said for Other before protocols
 )
 
+// Protocol is what a service speaks. HTTP, the zero value, goes through the HTTP proxy; any
+// other resolves straight to the device, so clients give the port themselves.
+type Protocol string
+
+const (
+	ProtoHTTP  Protocol = ""
+	ProtoHTTPS Protocol = "https"
+	ProtoOther Protocol = "other"
+)
+
+// protocolLabels lists the protocols a service can have, with their labels, HTTP first and
+// Other last.
+func protocolLabels() []struct {
+	Proto Protocol
+	Label string
+} {
+	return []struct {
+		Proto Protocol
+		Label string
+	}{
+		{ProtoHTTP, "HTTP"}, {ProtoHTTPS, "HTTPS"}, {"ssh", "SSH"}, {"sftp", "SFTP"}, {"ftp", "FTP"},
+		{"smb", "SMB"}, {"rdp", "RDP"}, {"vnc", "VNC"}, {"mqtt", "MQTT"}, {"rtsp", "RTSP"},
+		{"mysql", "MySQL"}, {"postgresql", "PostgreSQL"}, {"redis", "Redis"}, {"telnet", "Telnet"},
+		{ProtoOther, "Other"},
+	}
+}
+
+// Protocols lists the protocols a service can have, HTTP first and Other last.
+func Protocols() []Protocol {
+	protos := make([]Protocol, 0, len(protocolLabels()))
+	for _, entry := range protocolLabels() {
+		protos = append(protos, entry.Proto)
+	}
+
+	return protos
+}
+
+// Label is how the UI names proto.
+func (proto Protocol) Label() string {
+	for _, entry := range protocolLabels() {
+		if entry.Proto == proto {
+			return entry.Label
+		}
+	}
+
+	return string(proto)
+}
+
+// parseProtocol reads a protocol word, in any case; "http" and the legacy "direct" are aliases.
+func parseProtocol(word string) (Protocol, error) {
+	word = strings.ToLower(word)
+
+	switch word {
+	case "http":
+		return ProtoHTTP, nil
+	case legacyDirect:
+		return ProtoOther, nil
+	}
+
+	if proto := Protocol(word); proto != ProtoHTTP && slices.Contains(Protocols(), proto) {
+		return proto, nil
+	}
+
+	return "", fmt.Errorf("unknown protocol %q", word)
+}
+
 // Device is a name that resolves to an IP, or to whatever IP a MAC address has right now.
-// A device with a Port is a web app: its name resolves to dns-home itself, and the HTTP
+// A device with a Port is a web service: its name resolves to dns-home itself, and the HTTP
 // proxy forwards requests for it to the device's address and that port. Only Lookup sets
 // Port, for a device's Services; state files from before Services may still hold one.
 type Device struct {
@@ -34,14 +101,40 @@ type Device struct {
 	Port uint16 `json:"port,omitempty"`
 	// Icon is a built-in icon name or an uploaded image file name; "" shows the name's initial.
 	Icon string `json:"icon,omitempty"`
-	// Services are web apps on the device, each reachable as <service>.<device>.
+	// Services run on the device, each reachable as <service>.<device>.
 	Services []Service `json:"services,omitempty"`
 }
 
-// Service is a web app on its device's address at Port, named <Name>.<device>.
+// Service runs on its device's address at Port, named <Name>.<device>. An HTTP service goes
+// through the HTTP proxy; any other Protocol resolves straight to the device.
 type Service struct {
-	Name string `json:"name"`
-	Port uint16 `json:"port"`
+	Name     string   `json:"name"`
+	Port     uint16   `json:"port"`
+	Protocol Protocol `json:"protocol,omitempty"`
+}
+
+// UnmarshalJSON reads a service, turning the "direct": true of state files from before
+// protocols into Other.
+func (svc *Service) UnmarshalJSON(data []byte) error {
+	type plain Service
+
+	var raw struct {
+		plain
+
+		Direct bool `json:"direct"`
+	}
+
+	err := json.Unmarshal(data, &raw)
+	if err != nil {
+		return fmt.Errorf("reading service: %w", err)
+	}
+
+	*svc = Service(raw.plain)
+	if raw.Direct && svc.Protocol == ProtoHTTP {
+		svc.Protocol = ProtoOther
+	}
+
+	return nil
 }
 
 // ServiceHost returns the name svc answers to, without the domain.
@@ -49,9 +142,15 @@ func (dev Device) ServiceHost(svc Service) string {
 	return svc.Name + "." + dev.Name
 }
 
-// asService returns the device svc is served as: dev's address with svc's name and port.
+// asService returns the device svc is served as: dev's address with svc's name, and svc's
+// port if it's HTTP, so that only HTTP services go through the proxy.
 func (dev Device) asService(svc Service) Device {
-	return Device{Name: dev.ServiceHost(svc), IP: dev.IP, MAC: dev.MAC, Port: svc.Port, Icon: dev.Icon}
+	served := Device{Name: dev.ServiceHost(svc), IP: dev.IP, MAC: dev.MAC, Icon: dev.Icon}
+	if svc.Protocol == ProtoHTTP {
+		served.Port = svc.Port
+	}
+
+	return served
 }
 
 // Addr returns the device's current address, using lookupMAC for MAC devices.
@@ -265,6 +364,7 @@ func NewDevice(name, target, services string) (Device, error) {
 }
 
 // parseServices parses one "NAME PORT" (or "NAME:PORT") per line, skipping blank lines.
+// An optional third field is the protocol, HTTP when it's missing.
 func parseServices(raw, devName string) ([]Service, error) {
 	var services []Service
 
@@ -274,29 +374,47 @@ func parseServices(raw, devName string) ([]Service, error) {
 		switch {
 		case len(fields) == 0:
 			continue
-		case len(fields) != 2: // NAME and PORT
-			return nil, fmt.Errorf("web app %q must be NAME PORT, like moonraker 7125", strings.TrimSpace(line))
+		case len(fields) != 2 && len(fields) != 3: // NAME PORT [PROTOCOL]
+			return nil, fmt.Errorf("service %q must be NAME PORT [PROTOCOL], like moonraker 7125", strings.TrimSpace(line))
 		}
 
-		svc := Service{Name: strings.ToLower(fields[0])}
-		if !labelRe.MatchString(svc.Name) || len(svc.Name)+1+len(devName) > maxNameLen {
-			return nil, fmt.Errorf("web app name %q must be letters, digits or hyphens", fields[0])
+		svc, err := parseService(fields, devName)
+		if err != nil {
+			return nil, err
 		}
 
 		if slices.ContainsFunc(services, func(other Service) bool { return other.Name == svc.Name }) {
-			return nil, fmt.Errorf("web app %q is listed twice", svc.Name)
+			return nil, fmt.Errorf("service %q is listed twice", svc.Name)
 		}
 
-		port, err := parsePort(fields[1])
-		if err != nil {
-			return nil, fmt.Errorf("web app %s: %w", svc.Name, err)
-		}
-
-		svc.Port = port
 		services = append(services, svc)
 	}
 
 	return services, nil
+}
+
+// parseService parses the NAME PORT [PROTOCOL] fields of one service of the device devName.
+func parseService(fields []string, devName string) (Service, error) {
+	svc := Service{Name: strings.ToLower(fields[0])}
+	if !labelRe.MatchString(svc.Name) || len(svc.Name)+1+len(devName) > maxNameLen {
+		return Service{}, fmt.Errorf("service name %q must be letters, digits or hyphens", fields[0])
+	}
+
+	var err error
+
+	svc.Port, err = parsePort(fields[1])
+	if err != nil {
+		return Service{}, fmt.Errorf("service %s: %w", svc.Name, err)
+	}
+
+	if len(fields) == 3 {
+		svc.Protocol, err = parseProtocol(fields[2])
+		if err != nil {
+			return Service{}, fmt.Errorf("service %s: %w", svc.Name, err)
+		}
+	}
+
+	return svc, nil
 }
 
 func validName(name string) error {

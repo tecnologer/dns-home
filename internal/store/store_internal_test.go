@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -250,7 +251,7 @@ func TestStateLookupService(t *testing.T) {
 				Name:     "k1c",
 				MAC:      "aa:bb:cc:dd:ee:ff",
 				Icon:     "printer",
-				Services: []Service{{Name: "fluidd", Port: 4408}},
+				Services: []Service{{Name: "fluidd", Port: 4408}, {Name: "ssh", Port: 22, Protocol: "ssh"}},
 			},
 		},
 	}
@@ -265,6 +266,12 @@ func TestStateLookupService(t *testing.T) {
 			name:   "service_with_domain_and_dot",
 			host:   "Fluidd.K1C.home.arpa.",
 			want:   Device{Name: "fluidd.k1c", MAC: "aa:bb:cc:dd:ee:ff", Port: 4408, Icon: "printer"},
+			wantOK: true,
+		},
+		{
+			name:   "direct_service_resolves_to_the_device",
+			host:   "ssh.k1c.home.arpa",
+			want:   Device{Name: "ssh.k1c", MAC: "aa:bb:cc:dd:ee:ff", Icon: "printer"},
 			wantOK: true,
 		},
 		{
@@ -291,9 +298,67 @@ func TestStateLookupService(t *testing.T) {
 func TestParseServices(t *testing.T) {
 	t.Parallel()
 
-	got, err := parseServices("Moonraker 7125\r\n\n  fluidd:4408 \n", "k1c")
+	got, err := parseServices("Moonraker 7125\r\n\n  fluidd:4408 http\n sftp 22 SFTP\n cam 554 rtsp\n old 23 Direct\n", "k1c")
 	require.NoError(t, err)
-	assert.Equal(t, []Service{{Name: "moonraker", Port: 7125}, {Name: "fluidd", Port: 4408}}, got)
+	assert.Equal(t, []Service{
+		{Name: "moonraker", Port: 7125},
+		{Name: "fluidd", Port: 4408},
+		{Name: "sftp", Port: 22, Protocol: "sftp"},
+		{Name: "cam", Port: 554, Protocol: "rtsp"},
+		{Name: "old", Port: 23, Protocol: ProtoOther},
+	}, got)
+}
+
+func TestServiceUnmarshalJSON(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		raw  string
+		want Service
+	}{
+		{
+			name: "legacy_direct_is_other",
+			raw:  `{"name":"ssh","port":22,"direct":true}`,
+			want: Service{Name: "ssh", Port: 22, Protocol: ProtoOther},
+		},
+		{
+			name: "protocol",
+			raw:  `{"name":"ssh","port":22,"protocol":"ssh"}`,
+			want: Service{Name: "ssh", Port: 22, Protocol: "ssh"},
+		},
+		{
+			name: "http_by_default",
+			raw:  `{"name":"fluidd","port":4408}`,
+			want: Service{Name: "fluidd", Port: 4408},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			var got Service
+			require.NoError(t, json.Unmarshal([]byte(test.raw), &got))
+			assert.Equal(t, test.want, got)
+		})
+	}
+}
+
+func TestProtocolLabel(t *testing.T) {
+	t.Parallel()
+
+	labels := make([]string, 0, len(Protocols()))
+	for _, proto := range Protocols() {
+		labels = append(labels, proto.Label())
+	}
+
+	// HTTP is the default, so it comes first; Other catches the rest, so it comes last.
+	assert.Equal(t, []string{
+		"HTTP", "HTTPS", "SSH", "SFTP", "FTP", "SMB", "RDP", "VNC", "MQTT", "RTSP",
+		"MySQL", "PostgreSQL", "Redis", "Telnet", "Other",
+	}, labels)
+	assert.Equal(t, "udp", Protocol("udp").Label(), "an unknown protocol shows as stored")
 }
 
 func TestParseServicesNameLength(t *testing.T) {
@@ -306,7 +371,7 @@ func TestParseServicesNameLength(t *testing.T) {
 	assert.Equal(t, []Service{{Name: "moonraker1", Port: 7125}}, got)
 
 	_, err = parseServices("moonraker12 7125", devName)
-	require.EqualError(t, err, `web app name "moonraker12" must be letters, digits or hyphens`)
+	require.EqualError(t, err, `service name "moonraker12" must be letters, digits or hyphens`)
 }
 
 func TestParseServicesRejects(t *testing.T) {
@@ -320,22 +385,32 @@ func TestParseServicesRejects(t *testing.T) {
 		{
 			name:    "without_port",
 			raw:     "moonraker",
-			wantErr: `web app "moonraker" must be NAME PORT, like moonraker 7125`,
+			wantErr: `service "moonraker" must be NAME PORT [PROTOCOL], like moonraker 7125`,
+		},
+		{
+			name:    "unknown_protocol",
+			raw:     "moonraker 7125 udp",
+			wantErr: `service moonraker: unknown protocol "udp"`,
+		},
+		{
+			name:    "too_many_fields",
+			raw:     "moonraker 7125 http extra",
+			wantErr: `service "moonraker 7125 http extra" must be NAME PORT [PROTOCOL], like moonraker 7125`,
 		},
 		{
 			name:    "invalid_name",
 			raw:     "moon.raker 7125",
-			wantErr: `web app name "moon.raker" must be letters, digits or hyphens`,
+			wantErr: `service name "moon.raker" must be letters, digits or hyphens`,
 		},
 		{
 			name:    "invalid_port",
 			raw:     "moonraker 0",
-			wantErr: "web app moonraker: port must be a number from 1 to 65535",
+			wantErr: "service moonraker: port must be a number from 1 to 65535",
 		},
 		{
 			name:    "listed_twice",
 			raw:     "moonraker 7125\nMoonraker 7126",
-			wantErr: `web app "moonraker" is listed twice`,
+			wantErr: `service "moonraker" is listed twice`,
 		},
 	}
 

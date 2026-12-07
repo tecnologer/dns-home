@@ -66,18 +66,19 @@
   <small class="f-help" id="help-{{.Path}}">A MAC follows the device when its IP changes.</small>
 </div>
 <fieldset class="apps">
-  <legend>Web apps <span class="opt">optional</span></legend>
-  <div class="app-head" aria-hidden="true"><span>Name</span><span>Port</span></div>
+  <legend>Services <span class="opt">optional</span></legend>
+  <div class="app-head" aria-hidden="true"><span>Name</span><span>Port</span><span>Type</span></div>
   <div class="app-rows">
     {{range .FormRows}}<div class="app-row">
-      <input name="svc_name" value="{{.Name}}" placeholder="moonraker" aria-label="Web app name" pattern="[A-Za-z0-9]+(-+[A-Za-z0-9]+)*" title="Letters, digits or hyphens" autocomplete="off" spellcheck="false">
+      <input name="svc_name" value="{{.Name}}" placeholder="moonraker" aria-label="Service name" pattern="[A-Za-z0-9]+(-+[A-Za-z0-9]+)*" title="Letters, digits or hyphens" autocomplete="off" spellcheck="false">
       <input name="svc_port" value="{{.Port}}" placeholder="7125" aria-label="Port" type="number" min="1" max="65535" inputmode="numeric">
-      <button type="button" class="btn ghost remove" title="Remove web app" hidden><svg class="i"><use href="/static/icons.svg#ui-trash"/></svg><span class="sr">Remove web app</span></button>
-      {{if .Host}}<p class="app-url"><a href="http://{{.Host}}" target="_blank" rel="noopener">http://{{.Host}}<svg class="i"><use href="/static/icons.svg#ui-external"/></svg></a> {{with .Resolved}}→ <code>{{.}}</code>{{else}}(offline){{end}}</p>{{end}}
+      <select name="svc_kind" aria-label="Type">{{range .Protocols}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+      <button type="button" class="btn ghost remove" title="Remove service" hidden><svg class="i"><use href="/static/icons.svg#ui-trash"/></svg><span class="sr">Remove service</span></button>
+      {{if .Host}}<p class="app-url">{{with .URL}}<a href="{{.}}" target="_blank" rel="noopener">{{.}}<svg class="i"><use href="/static/icons.svg#ui-external"/></svg></a>{{else}}<code>{{.Host}}:{{.Port}}</code>{{end}} {{with .Resolved}}→ <code>{{.}}</code> {{end}}{{if .Up}}<span class="pill on">Up</span>{{else if .Resolved}}<span class="pill off" title="Nothing accepted a connection on this port">Down</span>{{else}}<span class="pill off">Device offline</span>{{end}}</p>{{end}}
     </div>
     {{end}}
   </div>
-  <button type="button" class="btn ghost add-app" hidden><svg class="i"><use href="/static/icons.svg#ui-plus"/></svg>Add web app</button>
-  <small>Each opens as NAME.{{if .Name}}{{.Name}}{{else}}DEVICE{{end}} on this device's address and port.</small>
+  <button type="button" class="btn ghost add-app" hidden><svg class="i"><use href="/static/icons.svg#ui-plus"/></svg>Add service</button>
+  <small>Each answers as NAME.{{if .Name}}{{.Name}}{{else}}DEVICE{{end}}. HTTP services open on port 80 through this server; every other type (HTTPS, SSH, MQTT…) resolves straight to the device, so clients give the port.</small>
 </fieldset>
 {{end}}
