@@ -11,6 +11,7 @@ DNS server for your home network, made for a Raspberry Pi. Give each device a na
   - [1. Create the admin account](#1-create-the-admin-account)
   - [2. Add your devices](#2-add-your-devices)
   - [3. Point your network at the Pi](#3-point-your-network-at-the-pi)
+- [Choosing upstream servers](#choosing-upstream-servers)
 - [Using a PC instead of a Pi](#using-a-pc-instead-of-a-pi)
 - [macOS and Windows (not tested)](#macos-and-windows-not-tested)
 - [Update](#update)
@@ -25,6 +26,7 @@ DNS server for your home network, made for a Raspberry Pi. Give each device a na
 
 - A Raspberry Pi (any model) running Raspberry Pi OS, Ubuntu or another Linux distribution with systemd
 - A fixed IP for the Pi on your network (a DHCP reservation on your router is easiest)
+- A network cable for the Pi, if you can. Every lookup in the house goes through it, and Wi-Fi drops packets that a cable doesn't
 - An authenticator app on your phone (Aegis, Google Authenticator, 1Password, …)
 
 ## Install
@@ -80,6 +82,13 @@ You can only do this once, from your local network.
 
 **Note:** each code can only be used once. If you log out right after setup, wait for the app to show a new code before logging in again.
 
+Then the setup asks how to configure DNS:
+
+- **Express** keeps the defaults: devices are named `NAME.home.arpa` and other lookups go to Quad9.
+- **Custom** lets you pick the local domain and the DNS provider (Quad9, Google, Cloudflare, AdGuard or your own servers), then review before saving. **Test speed** times a few real lookups to each provider from the Pi: 5 per address, half of them never-visited names, all in about a second. It runs at most once every 15 seconds, and it's a small sample, so a few tens of milliseconds between providers means nothing.
+
+The last step shows the address to give your router. **Skip setup**, at the bottom of each step, keeps the current settings. If you sign out before finishing, the setup picks up where it left off at your next sign-in. Everything can be changed later in **Settings**.
+
 ### 2. Add your devices
 
 On the **Devices** page, give each device a name and a target:
@@ -132,6 +141,30 @@ To try it before changing the router, run this from any computer, replacing `192
 ```sh
 dig @192.168.1.2 nas.home.arpa
 ```
+
+## Choosing upstream servers
+
+Every name that isn't one of your devices is forwarded to the upstream servers on the Settings page. New installs use Quad9 (`9.9.9.9, 149.112.112.112`).
+
+**Use two addresses of one provider.** dns-home asks the first server, and also asks the second when the first is slow or fails. The first good answer wins. If the two providers follow different rules, a site can be blocked or allowed depending on which one happened to answer.
+
+- **Quad9** (`9.9.9.9, 149.112.112.112`) blocks sites known to spread malware or phishing.
+- **Google** (`8.8.8.8, 8.8.4.4`) and **Cloudflare** (`1.1.1.1, 1.0.0.1`) answer everything, unfiltered.
+
+**Don't use your router.** Most routers forward DNS slowly; one measured here took about 3 seconds per lookup.
+
+**Measure from the Pi.** Speed depends on where you are, so try your candidates from the Pi itself. Random names skip the providers' caches, so you see what a new name costs:
+
+```sh
+sudo apt install -y dnsutils
+for server in 9.9.9.9 149.112.112.112 8.8.8.8 8.8.4.4; do
+  for i in $(seq 1 20); do
+    dig @"$server" "test-$(od -An -N4 -tx4 /dev/urandom | tr -d ' ').com" +tries=1 +timeout=3 | awk '/Query time/ {print $4}'
+  done | sort -n | awk -v s="$server" '{t[NR] = $1} END {printf "%-16s median %s ms, max %s ms\n", s, t[int((NR + 1) / 2)], t[NR]}'
+done
+```
+
+Pick the provider whose two addresses both look good, and put the faster one first. The **DNS health** card on the Settings page then shows how each server is doing: its typical time, how often it failed, and whether it's **Slow** or **Not responding**. The numbers start again at every restart.
 
 ## Using a PC instead of a Pi
 
@@ -285,6 +318,20 @@ nmcli -g IP4.DNS dev show enp6s0         # Linux with NetworkManager; put your i
 ```
 
 Devices only pick up the router's new DNS setting when they renew their DHCP lease. Some routers give reserved addresses an infinite lease, so those devices never renew on their own, even on a wired connection. Reconnect them once: on Linux, run `nmcli con up "Wired connection 1"` (`nmcli con show --active` lists the names), or unplug the cable and plug it back in. If the server is a public one like `1.1.1.1`, remove it from the router's second DNS field, as explained in [Using a PC instead of a Pi](#using-a-pc-instead-of-a-pi).
+
+**Pages pause for a second before loading.** Open the **DNS health** card in Settings. If **Over 1 second** keeps growing, look at the servers below it: one marked **Not responding** or **Slow** should be replaced (see [Choosing upstream servers](#choosing-upstream-servers)). If they all look fine, check the Pi's own connection; on Wi-Fi, try a cable.
+
+**I added a device, but one computer still can't find it.** That computer remembers that the name didn't exist when it last asked. dns-home tells clients to forget a "not found" after 5 seconds, but a lookup made before you updated dns-home may be remembered for up to 15 minutes. Wait, or clear the computer's DNS cache:
+
+```sh
+ipconfig /flushdns                                          # Windows
+sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder   # macOS
+resolvectl flush-caches                                     # Linux with systemd-resolved
+```
+
+On a phone, turn Wi-Fi off and on.
+
+**A site opens on one device but not on another.** The upstream list probably mixes providers with different rules, for example `8.8.8.8, 9.9.9.9`: Quad9 blocks some sites that Google allows, and each lookup goes to whichever answers first. Use two addresses of one provider (see [Choosing upstream servers](#choosing-upstream-servers)).
 
 **On a Mac, local names fail but `dig @<pi-ip>` works.** A VPN, or "DNS settings" under System Settings → Network → VPN & Filters (installed by apps like WARP, NextDNS or AdGuard), sends every lookup to its own server, which doesn't know your local domain. `dig @<pi-ip>` asks the Pi directly, so it still works. `dscacheutil` uses the same lookup path as other apps, so it shows the failure:
 
