@@ -60,6 +60,8 @@ type Web struct {
 	version string
 	iconDir string       // uploaded device icons
 	latest  atomic.Value // newest release tag seen, string
+	// latestRelease asks GitHub for the newest release tag, as this version.
+	latestRelease func(ctx context.Context, version string) (string, error)
 	// tlsProxy is whether HTTPS services open without a port, through the TLS proxy.
 	tlsProxy bool
 	dnsStats func() resolver.Stats // nil: no DNS health card
@@ -83,6 +85,7 @@ func New(
 	return &Web{
 		updateTrigger: updateTrigger,
 		lanIP:         cert.LANIP,
+		latestRelease: update.LatestRelease,
 		dnsStats:      dnsStats,
 		measure:       resolver.Measure,
 		store:         states,
@@ -130,8 +133,25 @@ func (web *Web) Handler() http.Handler {
 	mux.HandleFunc("POST /settings", web.auth(web.settingsPost))
 	mux.HandleFunc("POST /settings/password", web.auth(web.passwordPost))
 	mux.HandleFunc("POST /settings/update", web.auth(web.updatePost))
+	mux.HandleFunc("POST /settings/check-update", web.auth(web.checkUpdatePost))
 
 	return secureHeaders(http.NewCrossOriginProtection().Handler(mux))
+}
+
+// CheckUpdates refreshes the latest release tag once a day for the settings page.
+func (web *Web) CheckUpdates(ctx context.Context) {
+	for {
+		tag, err := web.latestRelease(ctx, web.version)
+		if err == nil {
+			web.latest.Store(tag)
+		}
+
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(updateCheckEvery):
+		}
+	}
 }
 
 // secureHeaders sets defensive headers and caps request bodies.
@@ -161,7 +181,9 @@ func RedirectToHTTPS(httpsAddr string) http.Handler {
 
 	return http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
 		host := req.Host
-		if hostOnly, _, err := net.SplitHostPort(req.Host); err == nil {
+
+		hostOnly, _, err := net.SplitHostPort(req.Host)
+		if err == nil {
 			host = hostOnly
 		}
 
@@ -196,7 +218,9 @@ func (web *Web) render(writer http.ResponseWriter, status int, name string, data
 	data["Idle"] = int(auth.SessionIdleMax / time.Second) // app.js warns before the session times out
 
 	var buf bytes.Buffer
-	if err := web.tmpl.ExecuteTemplate(&buf, name, data); err != nil {
+
+	err := web.tmpl.ExecuteTemplate(&buf, name, data)
+	if err != nil {
 		slog.Error("web: render failed", "template", name, "error", err)
 		http.Error(writer, "internal error", http.StatusInternalServerError)
 
@@ -209,7 +233,8 @@ func (web *Web) render(writer http.ResponseWriter, status int, name string, data
 }
 
 func (web *Web) startSession(writer http.ResponseWriter, req *http.Request) {
-	if old, err := req.Cookie(auth.SessionCookie); err == nil {
+	old, err := req.Cookie(auth.SessionCookie)
+	if err == nil {
 		web.sess.Delete(old.Value) // rotate: never reuse a pre-login session id
 	}
 
@@ -237,7 +262,8 @@ func (web *Web) loginGet(writer http.ResponseWriter, req *http.Request) {
 func (web *Web) loginPost(writer http.ResponseWriter, req *http.Request) {
 	client := clientIP(req).String()
 
-	if err := web.verifyCredentials(client, req.PostFormValue("password"), req.PostFormValue("code")); err != nil {
+	err := web.verifyCredentials(client, req.PostFormValue("password"), req.PostFormValue("code"))
+	if err != nil {
 		web.renderLogin(writer, req, loginErrorStatus(err), loginErrorMessage(err), req.PostFormValue("next"), req.PostFormValue("form"))
 		return
 	}
@@ -317,7 +343,8 @@ func loginErrorMessage(err error) string {
 }
 
 func (web *Web) logout(writer http.ResponseWriter, req *http.Request) {
-	if cookie, err := req.Cookie(auth.SessionCookie); err == nil {
+	cookie, err := req.Cookie(auth.SessionCookie)
+	if err == nil {
 		web.sess.Delete(cookie.Value)
 	}
 
@@ -346,6 +373,7 @@ type deviceRow struct {
 	IconLabel, PickKind                       string
 	Hue                                       int
 	IsMAC, Failed                             bool
+	IsSelf                                    bool         // whether it's this server, which shows Self for a status
 	TLSProxy                                  bool         // whether HTTPS services open without a port
 	Icons                                     []iconOption // picker choices
 }
@@ -417,6 +445,7 @@ func (web *Web) renderDevices(
 	ctx context.Context, writer http.ResponseWriter, status int, errMsg, msg string, submitted deviceInput,
 ) {
 	state := web.store.Snapshot()
+	self, _ := routerAddr(web.lanIP(ctx)) // the zero Addr when not found, which no device has
 
 	rows := make([]deviceRow, 0, len(state.Devices))
 	for _, dev := range state.Devices {
@@ -432,6 +461,7 @@ func (web *Web) renderDevices(
 		addr, online := dev.Addr(web.arp.Lookup)
 		if online {
 			row.Resolved = addr.String()
+			row.IsSelf = addr == self
 		}
 
 		for _, svc := range dev.Services {
@@ -529,6 +559,11 @@ func (row deviceRow) Text(domain string) string {
 	return text.String()
 }
 
+// FormRows is what the services editor shows: Rows plus a blank row, so one can be added without JS.
+func (row deviceRow) FormRows() []appRow {
+	return append(slices.Clone(row.Rows), appRow{})
+}
+
 // addrLine is Text's address line: a MAC device's current IP too while it's online.
 func (row deviceRow) addrLine() string {
 	switch {
@@ -539,11 +574,6 @@ func (row deviceRow) addrLine() string {
 	default:
 		return "MAC/IP: " + row.SavedTarget + " / " + row.Resolved
 	}
-}
-
-// FormRows is what the services editor shows: Rows plus a blank row, so one can be added without JS.
-func (row deviceRow) FormRows() []appRow {
-	return append(slices.Clone(row.Rows), appRow{})
 }
 
 // newDeviceInput returns what the add form shows: the submitted values if it was the add form that failed.
@@ -674,7 +704,8 @@ func putDevice(state *store.State, dev store.Device, oldName string) error {
 		return fmt.Errorf("a device called %q already exists", dev.Name)
 	}
 
-	if err := checkServiceNames(state, dev, old); err != nil {
+	err := checkServiceNames(state, dev, old)
+	if err != nil {
 		return err
 	}
 
@@ -774,6 +805,10 @@ func (web *Web) renderSettings(writer http.ResponseWriter, status int, errMsg, s
 		warnings = dnsWarnings(state.Domain, state.Upstreams)
 	case "password":
 		msg = "Password changed. Other sessions were signed out."
+	case "checked":
+		if latest == "" {
+			msg = "You're on the newest version."
+		}
 	case "update":
 		msg = "Update started. dns-home restarts in about a minute, and then you'll need to sign in again."
 	}
@@ -805,6 +840,18 @@ func (web *Web) updatePost(writer http.ResponseWriter, req *http.Request) {
 	}
 
 	http.Redirect(writer, req, "/settings?saved=update", http.StatusSeeOther)
+}
+
+// checkUpdatePost asks GitHub for the newest release now, instead of waiting for the daily check.
+func (web *Web) checkUpdatePost(writer http.ResponseWriter, req *http.Request) {
+	tag, err := web.latestRelease(req.Context(), web.version)
+	if err != nil {
+		web.renderSettings(writer, http.StatusBadGateway, fmt.Sprintf("Couldn't check for updates: %v", err), "", nil)
+		return
+	}
+
+	web.latest.Store(tag)
+	http.Redirect(writer, req, "/settings?saved=checked", http.StatusSeeOther)
 }
 
 func (web *Web) settingsPost(writer http.ResponseWriter, req *http.Request) {
@@ -865,19 +912,21 @@ func (web *Web) saveDNS(domain string, upstreams []string) error {
 func (web *Web) passwordPost(writer http.ResponseWriter, req *http.Request) {
 	password := req.PostFormValue("password")
 
-	if err := checkNewPassword(password, req.PostFormValue("confirm")); err != nil {
+	err := checkNewPassword(password, req.PostFormValue("confirm"))
+	if err != nil {
 		web.renderSettings(writer, http.StatusBadRequest, sentence(err), "", nil)
 		return
 	}
 
-	if err := web.verifyCredentials(clientIP(req).String(), req.PostFormValue("current"), req.PostFormValue("code")); err != nil {
+	err = web.verifyCredentials(clientIP(req).String(), req.PostFormValue("current"), req.PostFormValue("code"))
+	if err != nil {
 		web.renderSettings(writer, loginErrorStatus(err), loginErrorMessage(err), "", nil)
 		return
 	}
 
 	hash := web.hash.Hash(password)
 
-	err := web.store.Update(func(state *store.State) error {
+	err = web.store.Update(func(state *store.State) error {
 		state.Admin.PasswordHash = hash
 		return nil
 	})
@@ -890,21 +939,6 @@ func (web *Web) passwordPost(writer http.ResponseWriter, req *http.Request) {
 	web.sess.Clear()
 	web.startSession(writer, req)
 	http.Redirect(writer, req, "/settings?saved=password", http.StatusSeeOther)
-}
-
-// CheckUpdates refreshes the latest release tag once a day for the settings page.
-func (web *Web) CheckUpdates(ctx context.Context) {
-	for {
-		if tag, err := update.LatestRelease(ctx, web.version); err == nil {
-			web.latest.Store(tag)
-		}
-
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(updateCheckEvery):
-		}
-	}
 }
 
 func clientIP(req *http.Request) netip.Addr {

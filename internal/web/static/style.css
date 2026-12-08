@@ -88,6 +88,9 @@ textarea { resize: vertical; }
 .alert.error { background: var(--danger-soft); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 30%, transparent); }
 .alert.ok { background: var(--ok-soft); color: var(--ok); border-color: color-mix(in srgb, var(--ok) 30%, transparent); }
 /* Update notice: the text and its button share one row, and wrap on narrow screens. */
+/* About: the version and its Check for updates button share one row. */
+.version-row { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
+.version-row p { margin: 0; }
 .alert.update { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
 .alert.warn { background: var(--warn-soft); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 30%, transparent); }
 /* Session countdown: stays in view over the page while a form is being filled in. */
@@ -126,7 +129,7 @@ textarea { resize: vertical; }
 .device > details > summary { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto auto; align-items: center; gap: 16px; padding: 14px 18px; }
 .device > details > summary:hover { background: var(--sunken); }
 .device > details[open] > summary { background: var(--sunken); }
-.device > details[open] .pill:not(.on) { background: var(--surface); }
+.device > details[open] .pill:not(.on, .self) { background: var(--surface); }
 .device .actions { display: inline-flex; align-items: center; gap: 6px; }
 .refresh.busy .i { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -146,7 +149,8 @@ textarea { resize: vertical; }
 
 .pill { display: inline-block; padding: 2px 9px; border-radius: 99px; font-size: .78rem; font-weight: 600; background: var(--sunken); color: var(--muted); }
 .pill.on { background: var(--ok-soft); color: var(--ok); }
-.pill.on::before, .pill.off::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: currentColor; vertical-align: .1em; }
+.pill.self { background: var(--accent-soft); color: var(--accent); }
+.pill.on::before, .pill.off::before, .pill.self::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: currentColor; vertical-align: .1em; }
 
 /* Avatars: built-in icon, uploaded image, or the name's initial on a stable hue. */
 .avatar { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 12px; background: var(--sunken); color: var(--fg); font-weight: 650; object-fit: contain; }

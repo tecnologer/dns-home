@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -382,6 +383,58 @@ func TestWebDevicesTLSProxy(t *testing.T) {
 	assert.Contains(t, body, "HTTP and HTTPS services open without a port")
 }
 
+func TestWebDevicesSelf(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		lanIP    string // this server's address, as cert.LANIP finds it
+		target   string
+		wantSelf bool
+	}{
+		{
+			name:     "this_server",
+			lanIP:    "192.168.1.20",
+			target:   "192.168.1.20",
+			wantSelf: true,
+		},
+		{
+			name:   "other_device",
+			lanIP:  "192.168.1.20",
+			target: "192.168.1.21",
+		},
+		{
+			name:   "no_lan_address",
+			lanIP:  "",
+			target: "192.168.1.20",
+		},
+		{
+			name:   "offline_mac",
+			lanIP:  "192.168.1.20",
+			target: "aa:bb:cc:dd:ee:ff",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			web := startWeb(t)
+			web.ui.lanIP = func(context.Context) string { return test.lanIP }
+			web.setupAdmin()
+
+			resp, body := web.post("/devices", url.Values{"name": {"box"}, "target": {test.target}})
+			require.Equal(t, http.StatusOK, resp.StatusCode, body)
+
+			if test.wantSelf {
+				assert.Contains(t, body, `<span class="pill self"`)
+			} else {
+				assert.NotContains(t, body, `pill self`)
+			}
+		})
+	}
+}
+
 func TestWebDevicesLifecycle(t *testing.T) {
 	t.Parallel()
 
@@ -680,6 +733,7 @@ func startWebWith(t *testing.T, tlsProxy bool, dnsStats func() resolver.Stats, u
 	measured := &fakeMeasure{}
 	web.measure = measured.measure
 	web.lanIP = func(context.Context) string { return "localhost" } // no LAN: tests don't read the host's network
+	web.latestRelease = func(context.Context, string) (string, error) { return "", errors.New("tests don't ask GitHub") }
 	srv := httptest.NewTLSServer(web.Handler())
 	t.Cleanup(srv.Close)
 

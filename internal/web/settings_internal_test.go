@@ -1,6 +1,8 @@
 package web
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -330,6 +332,67 @@ func TestWebSettingsShowsUpdate(t *testing.T) {
 			_, body := web.get("/settings")
 			assert.Equal(t, test.wantNotice, strings.Contains(body, "Version <code>"+test.latest+"</code> is available"))
 			assert.Equal(t, !test.wantNotice, strings.Contains(body, "Up to date"))
+		})
+	}
+}
+
+func TestWebSettingsCheckUpdate(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		release    string // the tag GitHub answers with
+		failure    error
+		wantStatus int
+		wantPath   string
+		wantBody   string
+	}{
+		{
+			name:       "newer_release",
+			release:    "v9.0.0",
+			wantStatus: http.StatusOK,
+			wantPath:   "/settings",
+			wantBody:   "Version <code>v9.0.0</code> is available",
+		},
+		{
+			name:       "up_to_date",
+			release:    "dev",
+			wantStatus: http.StatusOK,
+			wantPath:   "/settings",
+			wantBody:   "You&#39;re on the newest version.",
+		},
+		{
+			name:       "github_unreachable",
+			failure:    errors.New("network is unreachable"),
+			wantStatus: http.StatusBadGateway,
+			wantPath:   "/settings/check-update", // the error is shown in place, like every settings error
+			wantBody:   "Couldn&#39;t check for updates: network is unreachable",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			web := startWeb(t)
+			web.setupAdmin()
+
+			var asked string
+
+			web.ui.latestRelease = func(_ context.Context, version string) (string, error) {
+				asked = version
+				return test.release, test.failure
+			}
+
+			_, body := web.get("/settings")
+			require.Contains(t, body, `action="/settings/check-update"`)
+
+			resp, body := web.post("/settings/check-update", nil)
+			require.Equal(t, test.wantStatus, resp.StatusCode, body)
+			assert.Equal(t, test.wantPath, resp.Request.URL.Path)
+			assert.Contains(t, body, test.wantBody)
+			assert.Equal(t, "dev", asked, "GitHub is asked as this version")
+			assert.Equal(t, test.release == "dev", strings.Contains(body, "newest version"), "only when there's no update")
 		})
 	}
 }

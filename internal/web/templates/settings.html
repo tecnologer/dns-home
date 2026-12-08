@@ -59,7 +59,10 @@
 
 <section class="card">
   <h2>About</h2>
-  <p>Running <code>{{.Version}}</code>.{{if not .Latest}} <span class="pill on">Up to date</span>{{end}}</p>
+  <div class="version-row">
+    <p>Running <code>{{.Version}}</code>.{{if not .Latest}} <span class="pill on">Up to date</span>{{end}}</p>
+    {{if not .Latest}}<form method="post" action="/settings/check-update"><button class="btn ghost"><svg class="i"><use href="/static/icons.svg#ui-refresh"/></svg>Check for updates</button></form>{{end}}
+  </div>
   {{if .Latest}}{{if .CanUpdate}}
   <form method="post" action="/settings/update" class="alert ok update">
     <span>Version <code>{{.Latest}}</code> is available.</span>
