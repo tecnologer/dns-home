@@ -24,8 +24,10 @@ var (
 )
 
 type attempt struct {
-	resp *dns.Msg
-	err  error
+	index int // into the upstream list
+	resp  *dns.Msg
+	err   error
+	took  time.Duration
 }
 
 // race asks upstreams in order, also asking the next one when the last is slower than
@@ -40,19 +42,22 @@ func (srv *Server) race(ctx context.Context, req *dns.Msg, upstreams []string) (
 	defer cancel()
 
 	results := make(chan attempt, len(upstreams)) // buffered: a cancelled attempt never blocks
-	launch := func(upstream string) {
+	launch := func(index int) {
 		go func() {
-			resp, err := srv.exchange(ctx, req, upstream)
-			results <- attempt{resp: resp, err: err}
+			start := time.Now()
+			resp, err := srv.exchange(ctx, req, upstreams[index])
+
+			results <- attempt{index: index, resp: resp, err: err, took: time.Since(start)}
 		}()
 	}
 
 	timer := time.NewTimer(hedgeDelay)
 	defer timer.Stop()
 
-	launch(upstreams[0])
+	launch(0)
 
 	next, pending := 1, 1
+	defer func() { srv.stats.lookup(next > 1) }()
 
 	var lost []attempt
 
@@ -62,7 +67,11 @@ func (srv *Server) race(ctx context.Context, req *dns.Msg, upstreams []string) (
 		case result := <-results:
 			pending--
 
+			srv.record(upstreams[result.index], result)
+
 			if result.err == nil && wins(result.resp) {
+				srv.outrun(upstreams[:result.index], lost)
+
 				return result.resp, nil
 			}
 
@@ -70,7 +79,7 @@ func (srv *Server) race(ctx context.Context, req *dns.Msg, upstreams []string) (
 		}
 
 		if next < len(upstreams) {
-			launch(upstreams[next])
+			launch(next)
 			next++
 			pending++
 
@@ -79,6 +88,26 @@ func (srv *Server) race(ctx context.Context, req *dns.Msg, upstreams []string) (
 	}
 
 	return firstReply(lost)
+}
+
+func (srv *Server) record(upstream string, result attempt) {
+	if result.err != nil {
+		srv.stats.failed(upstream)
+
+		return
+	}
+
+	srv.stats.answered(upstream, result.took)
+}
+
+// outrun counts as failed every upstream in earlier that hadn't replied when a later one won:
+// its attempt is cancelled, and it was slower than an upstream asked after it.
+func (srv *Server) outrun(earlier []string, replied []attempt) {
+	for index, upstream := range earlier {
+		if !slices.ContainsFunc(replied, func(result attempt) bool { return result.index == index }) {
+			srv.stats.failed(upstream)
+		}
+	}
 }
 
 func wins(resp *dns.Msg) bool {

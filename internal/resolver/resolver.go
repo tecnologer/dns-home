@@ -30,6 +30,7 @@ type Server struct {
 	udp   *dns.Client
 	tcp   *dns.Client
 	cache *cache
+	stats *counters
 	// slots holds one token per upstream lookup in progress, up to maxInflight.
 	slots chan struct{}
 	// tlsProxy is whether the TLS proxy runs; without it HTTPS services resolve to the device.
@@ -44,6 +45,7 @@ func New(db *store.Store, neigh *arp.NeighbourTable, tlsProxy bool) *Server {
 		udp:      &dns.Client{Net: "udp"}, // the context's deadline bounds each exchange
 		tcp:      &dns.Client{Net: "tcp"},
 		cache:    newCache(),
+		stats:    newCounters(),
 		slots:    make(chan struct{}, maxInflight),
 	}
 }
@@ -93,21 +95,31 @@ func (srv *Server) respond(ctx context.Context, req *dns.Msg, client netip.Addr)
 // resolve answers an external name from the cache, from a lookup already in progress for
 // the same question, or by leading a new one.
 func (srv *Server) resolve(ctx context.Context, req *dns.Msg, upstreams []string) *dns.Msg {
+	start := time.Now()
+	resp, fromPi := srv.lookup(ctx, req, upstreams)
+	srv.stats.external(time.Since(start), fromPi)
+
+	return resp
+}
+
+// lookup is resolve without the counting. It also returns whether the answer came from the
+// Pi: the cache, or a lookup another query led.
+func (srv *Server) lookup(ctx context.Context, req *dns.Msg, upstreams []string) (*dns.Msg, bool) {
 	key := keyOf(req)
 	hit, lookup, leader := srv.cache.begin(key, strings.Join(upstreams, ","))
 
 	switch {
 	case leader:
-		return srv.answer(req, srv.lead(ctx, req, upstreams, key, lookup))
+		return srv.answer(req, srv.lead(ctx, req, upstreams, key, lookup)), false
 	case hit != nil:
-		return srv.answer(req, hit)
+		return srv.answer(req, hit), true
 	}
 
 	select {
 	case <-lookup.done:
-		return srv.answer(req, lookup.result)
+		return srv.answer(req, lookup.result), true
 	case <-ctx.Done():
-		return servfail(req)
+		return servfail(req), true
 	}
 }
 
