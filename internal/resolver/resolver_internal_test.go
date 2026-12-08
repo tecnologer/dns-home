@@ -374,19 +374,26 @@ func startDNS(t *testing.T, handler dns.Handler) string {
 	conn, err := listener.ListenPacket(t.Context(), "udp", "127.0.0.1:0")
 	require.NoError(t, err)
 
+	// TCP on the same port, for truncated UDP replies.
+	tcp, err := listener.Listen(t.Context(), "tcp", conn.LocalAddr().String())
+	require.NoError(t, err)
+
+	serve(t, &dns.Server{PacketConn: conn, Handler: handler})
+	serve(t, &dns.Server{Listener: tcp, Handler: handler})
+
+	return conn.LocalAddr().String()
+}
+
+func serve(t *testing.T, srv *dns.Server) {
+	t.Helper()
+
 	started := make(chan struct{})
-	srv := &dns.Server{
-		PacketConn:        conn,
-		Handler:           handler,
-		NotifyStartedFunc: func() { close(started) },
-	}
+	srv.NotifyStartedFunc = func() { close(started) }
 
 	go func() { _ = srv.ActivateAndServe() }()
 
 	t.Cleanup(func() { _ = srv.Shutdown() })
 	<-started
-
-	return conn.LocalAddr().String()
 }
 
 func testStore(t *testing.T, dir string) *store.Store {

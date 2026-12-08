@@ -47,7 +47,7 @@ func (srv *Server) ServeDNS(writer dns.ResponseWriter, req *dns.Msg) {
 	ctx, cancel := context.WithTimeout(context.Background(), forwardTimeout)
 	defer cancel()
 
-	resp := srv.respond(ctx, req, addrOf(writer.RemoteAddr()))
+	resp := toClient(req, srv.respond(ctx, req, addrOf(writer.RemoteAddr())))
 
 	if _, udp := writer.RemoteAddr().(*net.UDPAddr); udp {
 		size := dns.MinMsgSize
@@ -210,11 +210,7 @@ func (srv *Server) answerPTR(req *dns.Msg, state store.State, domain string) *dn
 
 func (srv *Server) forward(ctx context.Context, req *dns.Msg, upstreams []string) *dns.Msg {
 	for _, upstream := range upstreams {
-		resp, _, err := srv.udp.ExchangeContext(ctx, req, upstream)
-		if err == nil && resp.Truncated {
-			resp, _, err = srv.tcp.ExchangeContext(ctx, req, upstream)
-		}
-
+		resp, err := srv.exchange(ctx, req, upstream)
 		if err == nil {
 			return resp
 		}
