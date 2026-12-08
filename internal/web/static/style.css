@@ -90,6 +90,9 @@ textarea { resize: vertical; }
 /* Update notice: the text and its button share one row, and wrap on narrow screens. */
 .alert.update { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
 .alert.warn { background: var(--warn-soft); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 30%, transparent); }
+/* Session countdown: stays in view over the page while a form is being filled in. */
+.session-warn { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 10; width: max-content; max-width: calc(100% - 24px); display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; box-shadow: var(--shadow); }
+.session-warn[hidden] { display: none; }
 
 /* Cards */
 .card, .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; margin-bottom: 16px; box-shadow: var(--shadow); }

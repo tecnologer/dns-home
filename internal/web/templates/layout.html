@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="/static/style.css">
 <script src="/static/app.js"></script>
 </head>
-<body>
+<body{{if .Nav}} data-idle="{{.Idle}}"{{end}}>
 {{if .Nav}}<header class="topbar">
   <a class="brand" href="/"><img src="/static/logo.svg" alt="DNS-Home" width="28" height="28"></a>
   <nav aria-label="Main">
@@ -23,6 +23,7 @@
   </div>
   <form method="post" action="/logout"><button class="btn ghost"><svg class="i"><use href="/static/icons.svg#ui-logout"/></svg>Log out</button></form>
 </header>{{end}}
+{{if .Nav}}<p class="alert warn session-warn" role="status" hidden><span class="left"></span> <button type="button" class="btn">Stay signed in</button></p>{{end}}
 <main{{if not .Nav}} class="center"{{end}}>
 {{with .Error}}<p class="alert error" role="alert">{{.}}</p>{{end}}
 {{with .Msg}}<p class="alert ok" role="status">{{.}}</p>{{end}}

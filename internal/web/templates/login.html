@@ -2,6 +2,8 @@
 <form method="post" action="/login" class="card narrow">
   <img class="logo" src="/static/logo.svg" alt="" width="48" height="48">
   <h1>Sign in to dns-home</h1>
+  {{with .Next}}<input type="hidden" name="next" value="{{.}}">{{end}}
+  {{with .Form}}<input type="hidden" name="form" value="{{.}}">{{end}}
   <label>Password
     <input type="password" name="password" autocomplete="current-password" required autofocus>
   </label>

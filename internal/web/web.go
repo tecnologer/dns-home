@@ -106,6 +106,7 @@ func (web *Web) Handler() http.Handler {
 	mux.HandleFunc("GET /login", web.loginGet)
 	mux.HandleFunc("POST /login", web.loginPost)
 	mux.HandleFunc("POST /logout", web.logout)
+	mux.HandleFunc("GET /session", web.sessionPing)
 	mux.HandleFunc("GET /setup/mode", web.auth(web.wizard(web.setupModeGet)))
 	mux.HandleFunc("GET /setup/skip", web.auth(web.wizard(web.setupSkipGet)))
 	mux.HandleFunc("POST /setup/express", web.auth(web.wizard(web.setupExpress)))
@@ -177,7 +178,7 @@ func (web *Web) auth(next http.HandlerFunc) http.HandlerFunc {
 		}
 
 		if !web.signedIn(req) {
-			http.Redirect(writer, req, "/login", http.StatusSeeOther)
+			web.signIn(writer, req)
 			return
 		}
 
@@ -192,6 +193,8 @@ func (web *Web) signedIn(req *http.Request) bool {
 }
 
 func (web *Web) render(writer http.ResponseWriter, status int, name string, data map[string]any) {
+	data["Idle"] = int(auth.SessionIdleMax / time.Second) // app.js warns before the session times out
+
 	var buf bytes.Buffer
 	if err := web.tmpl.ExecuteTemplate(&buf, name, data); err != nil {
 		slog.Error("web: render failed", "template", name, "error", err)
@@ -228,26 +231,26 @@ func (web *Web) loginGet(writer http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	web.render(writer, http.StatusOK, "login.html", map[string]any{"Title": titleSignIn})
+	web.renderLogin(writer, req, http.StatusOK, "", req.URL.Query().Get("next"), "")
 }
 
 func (web *Web) loginPost(writer http.ResponseWriter, req *http.Request) {
 	client := clientIP(req).String()
 
 	if err := web.verifyCredentials(client, req.PostFormValue("password"), req.PostFormValue("code")); err != nil {
-		web.render(writer, loginErrorStatus(err), "login.html", map[string]any{"Title": titleSignIn, "Error": loginErrorMessage(err)})
+		web.renderLogin(writer, req, loginErrorStatus(err), loginErrorMessage(err), req.PostFormValue("next"), req.PostFormValue("form"))
 		return
 	}
 
 	slog.Info("web: login", "client", client)
 	web.startSession(writer, req)
 
-	target := "/"
 	if web.store.Snapshot().SetupPending {
-		target = "/setup/mode?resumed=1"
+		http.Redirect(writer, req, "/setup/mode?resumed=1", http.StatusSeeOther)
+		return
 	}
 
-	http.Redirect(writer, req, target, http.StatusSeeOther)
+	web.resumeAfterLogin(writer, req)
 }
 
 // verifyCredentials checks password + TOTP under the rate limiter and records the used TOTP step.
@@ -567,13 +570,8 @@ func (web *Web) deviceEdit(writer http.ResponseWriter, req *http.Request) {
 
 // saveDevice adds a device (oldName == "") or replaces the device called oldName.
 func (web *Web) saveDevice(writer http.ResponseWriter, req *http.Request, oldName string) {
-	submitted := deviceInput{
-		OldName: oldName,
-		Name:    req.PostFormValue("name"),
-		Target:  req.PostFormValue("target"),
-		Icon:    req.PostFormValue("icon"),
-		Rows:    submittedRows(req.PostForm),
-	}
+	_ = req.ParseMultipartForm(maxBodyBytes) // as PostFormValue does; a urlencoded form still fills PostForm
+	submitted := deviceInputFrom(req.PostForm, oldName)
 
 	defer web.pruneIcons()
 
@@ -599,6 +597,17 @@ func (web *Web) saveDevice(writer http.ResponseWriter, req *http.Request, oldNam
 	}
 
 	http.Redirect(writer, req, "/", http.StatusSeeOther)
+}
+
+// deviceInputFrom reads a submitted device form; oldName is the device it edits, or "" to add one.
+func deviceInputFrom(form url.Values, oldName string) deviceInput {
+	return deviceInput{
+		OldName: oldName,
+		Name:    form.Get("name"),
+		Target:  form.Get("target"),
+		Icon:    form.Get("icon"),
+		Rows:    submittedRows(form),
+	}
 }
 
 // submittedRows returns the form's service rows (svc_name, svc_port and svc_kind), skipping
@@ -741,11 +750,14 @@ func (web *Web) deviceDelete(writer http.ResponseWriter, req *http.Request) {
 // --- settings ---
 
 func (web *Web) settingsGet(writer http.ResponseWriter, req *http.Request) {
-	web.renderSettings(writer, http.StatusOK, "", req.URL.Query().Get("saved"))
+	web.renderSettings(writer, http.StatusOK, "", req.URL.Query().Get("saved"), nil)
 }
 
-func (web *Web) renderSettings(writer http.ResponseWriter, status int, errMsg, saved string) {
+// renderSettings shows the settings page. submitted is a DNS settings form to show again, or nil
+// for the saved settings.
+func (web *Web) renderSettings(writer http.ResponseWriter, status int, errMsg, saved string, submitted url.Values) {
 	state := web.store.Snapshot()
+	shown := shownDNS(state, submitted)
 
 	latest, _ := web.latest.Load().(string)
 	if !update.Newer(latest, web.version) {
@@ -773,7 +785,7 @@ func (web *Web) renderSettings(writer http.ResponseWriter, status int, errMsg, s
 
 	web.render(writer, status, "settings.html", map[string]any{
 		"Title": "Settings", "Nav": true, "Error": errMsg, "Msg": msg, "Warnings": warnings,
-		"Domain": state.Domain, "Upstreams": strings.Join(state.Upstreams, ", "),
+		"Domain": shown.Domain, "Upstreams": shown.Upstreams,
 		"Version": web.version, "Latest": latest, "Health": card, "CanUpdate": web.updateTrigger != "",
 	})
 }
@@ -788,7 +800,7 @@ func (web *Web) updatePost(writer http.ResponseWriter, req *http.Request) {
 
 	err := os.WriteFile(web.updateTrigger, nil, triggerPerm)
 	if err != nil {
-		web.renderSettings(writer, http.StatusInternalServerError, fmt.Sprintf("starting the update: %v", err), "")
+		web.renderSettings(writer, http.StatusInternalServerError, fmt.Sprintf("starting the update: %v", err), "", nil)
 		return
 	}
 
@@ -802,11 +814,23 @@ func (web *Web) settingsPost(writer http.ResponseWriter, req *http.Request) {
 	}
 
 	if err != nil {
-		web.renderSettings(writer, http.StatusBadRequest, err.Error(), "")
+		web.renderSettings(writer, http.StatusBadRequest, err.Error(), "", req.PostForm)
 		return
 	}
 
 	http.Redirect(writer, req, "/settings?saved=settings", http.StatusSeeOther)
+}
+
+// dnsForm is what the DNS settings form shows.
+type dnsForm struct{ Domain, Upstreams string }
+
+// shownDNS is the submitted DNS settings form, or the saved settings when submitted is nil.
+func shownDNS(state store.State, submitted url.Values) dnsForm {
+	if submitted == nil {
+		return dnsForm{Domain: state.Domain, Upstreams: strings.Join(state.Upstreams, ", ")}
+	}
+
+	return dnsForm{Domain: submitted.Get("domain"), Upstreams: submitted.Get("upstreams")}
 }
 
 // parseDNS validates the DNS settings as Settings and the setup wizard both take them.
@@ -842,12 +866,12 @@ func (web *Web) passwordPost(writer http.ResponseWriter, req *http.Request) {
 	password := req.PostFormValue("password")
 
 	if err := checkNewPassword(password, req.PostFormValue("confirm")); err != nil {
-		web.renderSettings(writer, http.StatusBadRequest, sentence(err), "")
+		web.renderSettings(writer, http.StatusBadRequest, sentence(err), "", nil)
 		return
 	}
 
 	if err := web.verifyCredentials(clientIP(req).String(), req.PostFormValue("current"), req.PostFormValue("code")); err != nil {
-		web.renderSettings(writer, loginErrorStatus(err), loginErrorMessage(err), "")
+		web.renderSettings(writer, loginErrorStatus(err), loginErrorMessage(err), "", nil)
 		return
 	}
 
@@ -858,7 +882,7 @@ func (web *Web) passwordPost(writer http.ResponseWriter, req *http.Request) {
 		return nil
 	})
 	if err != nil {
-		web.renderSettings(writer, http.StatusInternalServerError, err.Error(), "")
+		web.renderSettings(writer, http.StatusInternalServerError, err.Error(), "", nil)
 		return
 	}
 

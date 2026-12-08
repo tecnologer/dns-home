@@ -78,6 +78,8 @@
 
     for (const identity of document.querySelectorAll(".identity")) deviceForm(identity.closest("form"));
 
+    sessionWarning();
+
     // Setup, DNS provider: typing in the Custom field marks Custom; Test speed says it's working.
     const custom = document.querySelector('input[name="custom_upstreams"]:not([type=hidden])');
     if (custom) {
@@ -115,6 +117,50 @@
     for (const byte of new TextEncoder().encode(name)) sum = Math.imul(sum ^ byte, 0x01000193) >>> 0;
     return sum % 8;
   };
+
+  // sessionWarning counts down the last two minutes before the server signs out an idle
+  // session (data-idle seconds after the last request), with a button that keeps it alive.
+  // Typing in a form keeps it alive too. If it ends anyway, saving shows the login page and
+  // then the form again, unsaved.
+  function sessionWarning() {
+    const idle = Number(document.body.dataset.idle) * 1000;
+    const warn = document.querySelector(".session-warn");
+    if (!idle || !warn) return;
+    const left = warn.querySelector(".left");
+    const stay = warn.querySelector("button");
+    const warnFor = 2 * 60 * 1000;
+    let deadline = Date.now() + idle;
+    let pinged = Date.now();
+
+    const ping = async () => {
+      pinged = Date.now();
+      try {
+        const resp = await fetch("/session", { cache: "no-store" });
+        deadline = resp.ok ? pinged + idle : 0;
+      } catch {
+        // Offline: keep the countdown; the next ping tells.
+      }
+      tick();
+    };
+    const tick = () => {
+      const ms = deadline - Date.now();
+      warn.hidden = ms > warnFor;
+      stay.hidden = ms <= 0;
+      if (ms <= 0) {
+        left.textContent = "Your session has ended. Saving will ask you to sign in, and then shows your changes again.";
+        return;
+      }
+      const secs = Math.ceil(ms / 1000);
+      left.textContent = `Your session ends in ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")} unless you stay signed in.`;
+    };
+
+    stay.addEventListener("click", ping);
+    document.addEventListener("input", () => {
+      if (deadline > 0 && Date.now() - pinged > 60 * 1000) ping();
+    });
+    setInterval(tick, 1000);
+    tick();
+  }
 
   // deviceForm wires one add/edit form: the icon picker, the web app rows and Cancel.
   function deviceForm(form) {

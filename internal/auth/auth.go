@@ -172,9 +172,10 @@ func (lim *Limiter) Reset(key string) {
 }
 
 const (
-	SessionCookie  = "__Host-session"
-	sessionMaxAge  = 12 * time.Hour
-	sessionIdleMax = 30 * time.Minute
+	SessionCookie = "__Host-session"
+	sessionMaxAge = 12 * time.Hour
+	// SessionIdleMax is how long a session lasts without a request.
+	SessionIdleMax = 30 * time.Minute
 )
 
 // Sessions are kept in memory only; a restart logs everyone out.
@@ -243,5 +244,5 @@ func (store *Sessions) Clear() {
 }
 
 func (sess session) expired(now time.Time) bool {
-	return now.Sub(sess.created) > sessionMaxAge || now.Sub(sess.seen) > sessionIdleMax
+	return now.Sub(sess.created) > sessionMaxAge || now.Sub(sess.seen) > SessionIdleMax
 }

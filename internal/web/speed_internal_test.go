@@ -133,8 +133,9 @@ func TestWebSetupSpeedTestGuards(t *testing.T) {
 		web.createAdmin()
 		web.post("/logout", nil)
 
-		resp, _ := web.post("/setup/upstreams/test", form)
-		assert.Equal(t, "/login", resp.Request.URL.Path)
+		resp, body := web.post("/setup/upstreams/test", form)
+		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+		assert.Contains(t, body, `action="/login"`)
 		assert.Empty(t, web.measured.all())
 	})
 

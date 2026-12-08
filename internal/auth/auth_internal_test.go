@@ -356,7 +356,7 @@ func TestSessions(t *testing.T) {
 		},
 		{
 			name:    "idle_timeout",
-			checkAt: sessionIdleMax + time.Second,
+			checkAt: SessionIdleMax + time.Second,
 			want:    false,
 		},
 
@@ -413,11 +413,11 @@ func TestSessionExpiryBoundaries(t *testing.T) {
 	}{
 		{
 			name:    "idle_exactly_at_limit",
-			checkAt: sessionIdleMax,
+			checkAt: SessionIdleMax,
 		},
 		{
 			name:        "idle_just_past_limit",
-			checkAt:     sessionIdleMax + time.Nanosecond,
+			checkAt:     SessionIdleMax + time.Nanosecond,
 			wantExpired: true,
 		},
 		{
