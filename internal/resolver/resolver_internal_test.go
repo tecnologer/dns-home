@@ -25,6 +25,7 @@ type dnsCase struct {
 	qtype  uint16
 	rcode  int
 	answer string // "" = no answer records
+	soa    string // zone of the SOA in AUTHORITY; "" = none
 }
 
 func TestServerByIP(t *testing.T) {
@@ -64,12 +65,14 @@ func TestServerByIP(t *testing.T) {
 			qname: "v6box.home.arpa.",
 			qtype: dns.TypeA,
 			rcode: dns.RcodeSuccess,
+			soa:   "home.arpa.",
 		},
 		{
 			name:  "aaaa_query_for_ipv4_device",
 			qname: "nas.home.arpa.",
 			qtype: dns.TypeAAAA,
 			rcode: dns.RcodeSuccess,
+			soa:   "home.arpa.",
 		},
 		{
 			name:   "any_query_for_ipv4_device",
@@ -125,6 +128,7 @@ func TestServerByMAC(t *testing.T) {
 			qname: "phone.home.arpa.",
 			qtype: dns.TypeA,
 			rcode: dns.RcodeSuccess,
+			soa:   "home.arpa.",
 		},
 		{
 			name:   "reverse_lookup",
@@ -167,6 +171,7 @@ func TestServerService(t *testing.T) {
 			qname: "fluidd.nas.home.arpa.",
 			qtype: dns.TypeA,
 			rcode: dns.RcodeNameError,
+			soa:   "home.arpa.",
 		},
 	})
 }
@@ -217,15 +222,30 @@ func TestServerNotFound(t *testing.T) {
 			qname: "home.arpa.",
 			qtype: dns.TypeA,
 			rcode: dns.RcodeSuccess,
+			soa:   "home.arpa.",
+		},
+		{
+			name:   "zone_apex_soa",
+			qname:  "Home.Arpa.",
+			qtype:  dns.TypeSOA,
+			rcode:  dns.RcodeSuccess,
+			answer: "home.arpa.",
 		},
 		{
 			name:  "unknown_local_name",
 			qname: "nope.home.arpa.",
 			qtype: dns.TypeA,
 			rcode: dns.RcodeNameError,
+			soa:   "home.arpa.",
 		},
 		{
-			name:  "unknown_bare_name",
+			name:  "bare_name_without_that_type_has_no_soa",
+			qname: "nas.",
+			qtype: dns.TypeAAAA,
+			rcode: dns.RcodeSuccess,
+		},
+		{
+			name:  "unknown_bare_name_has_no_soa",
 			qname: "nope.",
 			qtype: dns.TypeA,
 			rcode: dns.RcodeNameError,
@@ -252,6 +272,73 @@ func TestServerForward(t *testing.T) {
 			answer: "9.9.9.9",
 		},
 	})
+}
+
+func TestServerPrivateReverse(t *testing.T) {
+	t.Parallel()
+
+	// The stub upstream answers 9.9.9.9, so NXDOMAIN proves nothing was forwarded.
+	runDNSCases(t, startResolver(t, true), []dnsCase{
+		{
+			name:  "unknown_192_168",
+			qname: "99.1.168.192.in-addr.arpa.",
+			qtype: dns.TypePTR,
+			rcode: dns.RcodeNameError,
+			soa:   "168.192.in-addr.arpa.",
+		},
+		{
+			name:  "unknown_10",
+			qname: "4.3.2.10.in-addr.arpa.",
+			qtype: dns.TypePTR,
+			rcode: dns.RcodeNameError,
+			soa:   "10.in-addr.arpa.",
+		},
+		{
+			name:  "unknown_172_16_12",
+			qname: "1.0.20.172.in-addr.arpa.",
+			qtype: dns.TypePTR,
+			rcode: dns.RcodeNameError,
+			soa:   "20.172.in-addr.arpa.",
+		},
+		{
+			name:  "unknown_link_local",
+			qname: "7.0.254.169.in-addr.arpa.",
+			qtype: dns.TypePTR,
+			rcode: dns.RcodeNameError,
+			soa:   "254.169.in-addr.arpa.",
+		},
+		{
+			name:  "unknown_loopback",
+			qname: "1.0.0.127.in-addr.arpa.",
+			qtype: dns.TypePTR,
+			rcode: dns.RcodeNameError,
+			soa:   "127.in-addr.arpa.",
+		},
+		{
+			name:   "public_just_outside_172_16_12_forwarded",
+			qname:  "1.0.32.172.in-addr.arpa.",
+			qtype:  dns.TypePTR,
+			rcode:  dns.RcodeSuccess,
+			answer: "9.9.9.9",
+		},
+	})
+}
+
+func TestServerNegativeAnswersExpireFast(t *testing.T) {
+	t.Parallel()
+
+	req := new(dns.Msg)
+	req.SetQuestion("nope.home.arpa.", dns.TypeA)
+
+	client := &dns.Client{}
+	resp, _, err := client.ExchangeContext(t.Context(), req, startResolver(t, true))
+	require.NoError(t, err)
+	require.Len(t, resp.Ns, 1)
+
+	soa, isSOA := resp.Ns[0].(*dns.SOA)
+	require.True(t, isSOA)
+	assert.Equal(t, uint32(5), soa.Hdr.Ttl)
+	assert.Equal(t, uint32(5), soa.Minttl, "clients cache NXDOMAIN for the lower of TTL and MINIMUM")
 }
 
 func TestServerUpstreamDown(t *testing.T) {
@@ -362,6 +449,7 @@ func runDNSCases(t *testing.T, addr string, cases []dnsCase) {
 			require.NoError(t, err)
 			require.Equal(t, dns.RcodeToString[test.rcode], dns.RcodeToString[resp.Rcode])
 			assert.Equal(t, test.answer, firstAnswer(t, resp))
+			assert.Equal(t, test.soa, authoritySOA(resp))
 		})
 	}
 }
@@ -369,19 +457,36 @@ func runDNSCases(t *testing.T, addr string, cases []dnsCase) {
 func startDNS(t *testing.T, handler dns.Handler) string {
 	t.Helper()
 
-	var listener net.ListenConfig
-
-	conn, err := listener.ListenPacket(t.Context(), "udp", "127.0.0.1:0")
-	require.NoError(t, err)
-
-	// TCP on the same port, for truncated UDP replies.
-	tcp, err := listener.Listen(t.Context(), "tcp", conn.LocalAddr().String())
-	require.NoError(t, err)
+	conn, tcp := listenPair(t)
 
 	serve(t, &dns.Server{PacketConn: conn, Handler: handler})
 	serve(t, &dns.Server{Listener: tcp, Handler: handler})
 
 	return conn.LocalAddr().String()
+}
+
+// listenPair listens on UDP and TCP on one free port, for truncated UDP replies. The UDP
+// port may already be taken over TCP, so it tries a few ports.
+func listenPair(t *testing.T) (net.PacketConn, net.Listener) {
+	t.Helper()
+
+	var listener net.ListenConfig
+
+	for range 10 {
+		conn, err := listener.ListenPacket(t.Context(), "udp", "127.0.0.1:0")
+		require.NoError(t, err)
+
+		tcp, err := listener.Listen(t.Context(), "tcp", conn.LocalAddr().String())
+		if err == nil {
+			return conn, tcp
+		}
+
+		_ = conn.Close()
+	}
+
+	require.FailNow(t, "no port free on both UDP and TCP")
+
+	return nil, nil
 }
 
 func serve(t *testing.T, srv *dns.Server) {
@@ -419,7 +524,19 @@ func firstAnswer(t *testing.T, resp *dns.Msg) string {
 		return record.AAAA.String()
 	case *dns.PTR:
 		return record.Ptr
+	case *dns.SOA:
+		return record.Hdr.Name
 	default:
 		return record.String()
 	}
+}
+
+func authoritySOA(resp *dns.Msg) string {
+	for _, record := range resp.Ns {
+		if soa, isSOA := record.(*dns.SOA); isSOA {
+			return soa.Hdr.Name
+		}
+	}
+
+	return ""
 }

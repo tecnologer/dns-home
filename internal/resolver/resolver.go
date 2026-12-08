@@ -2,6 +2,7 @@ package resolver
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -16,9 +17,9 @@ import (
 
 const (
 	localTTL       = 60
-	forwardTimeout = 5 * time.Second
-	udpTimeout     = 2 * time.Second
-	tcpTimeout     = 3 * time.Second
+	negativeTTL    = 5                       // how long clients may cache "no such name": a new device shows up within seconds
+	resolveTimeout = 1500 * time.Millisecond // the longest an external name may take
+	maxInflight    = 64                      // upstream lookups at once; more get SERVFAIL
 	ipv4Labels     = 4
 	routePort      = 9 // any port works: ownAddr never sends to it
 )
@@ -28,6 +29,9 @@ type Server struct {
 	arp   *arp.NeighbourTable
 	udp   *dns.Client
 	tcp   *dns.Client
+	cache *cache
+	// slots holds one token per upstream lookup in progress, up to maxInflight.
+	slots chan struct{}
 	// tlsProxy is whether the TLS proxy runs; without it HTTPS services resolve to the device.
 	tlsProxy bool
 }
@@ -37,14 +41,16 @@ func New(db *store.Store, neigh *arp.NeighbourTable, tlsProxy bool) *Server {
 		store:    db,
 		arp:      neigh,
 		tlsProxy: tlsProxy,
-		udp:      &dns.Client{Net: "udp", Timeout: udpTimeout},
-		tcp:      &dns.Client{Net: "tcp", Timeout: tcpTimeout},
+		udp:      &dns.Client{Net: "udp"}, // the context's deadline bounds each exchange
+		tcp:      &dns.Client{Net: "tcp"},
+		cache:    newCache(),
+		slots:    make(chan struct{}, maxInflight),
 	}
 }
 
 func (srv *Server) ServeDNS(writer dns.ResponseWriter, req *dns.Msg) {
 	// miekg/dns handlers get no context; bound the whole answer instead.
-	ctx, cancel := context.WithTimeout(context.Background(), forwardTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), resolveTimeout)
 	defer cancel()
 
 	resp := toClient(req, srv.respond(ctx, req, addrOf(writer.RemoteAddr())))
@@ -69,12 +75,76 @@ func (srv *Server) respond(ctx context.Context, req *dns.Msg, client netip.Addr)
 		return resp
 	}
 
+	if req.Opcode != dns.OpcodeQuery { // NOTIFY: dns-home is no secondary server
+		resp := new(dns.Msg)
+		resp.SetRcode(req, dns.RcodeNotImplemented)
+
+		return resp
+	}
+
 	state := srv.store.Snapshot()
 	if resp := srv.answerLocal(ctx, req, state, client); resp != nil {
 		return resp
 	}
 
-	return srv.forward(ctx, req, state.Upstreams)
+	return srv.resolve(ctx, req, state.Upstreams)
+}
+
+// resolve answers an external name from the cache, from a lookup already in progress for
+// the same question, or by leading a new one.
+func (srv *Server) resolve(ctx context.Context, req *dns.Msg, upstreams []string) *dns.Msg {
+	key := keyOf(req)
+	hit, lookup, leader := srv.cache.begin(key, strings.Join(upstreams, ","))
+
+	switch {
+	case leader:
+		return srv.answer(req, srv.lead(ctx, req, upstreams, key, lookup))
+	case hit != nil:
+		return srv.answer(req, hit)
+	}
+
+	select {
+	case <-lookup.done:
+		return srv.answer(req, lookup.result)
+	case <-ctx.Done():
+		return servfail(req)
+	}
+}
+
+// lead runs the upstream lookup that every identical query waits for. It has its own
+// deadline, so a client that leaves doesn't cancel it for the others.
+func (srv *Server) lead(ctx context.Context, req *dns.Msg, upstreams []string, key cacheKey, lookup *flight) *entry {
+	select {
+	case srv.slots <- struct{}{}:
+		defer func() { <-srv.slots }()
+	default:
+		slog.Warn("dns: too many upstream lookups at once")
+
+		return srv.cache.finish(key, lookup, nil)
+	}
+
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), resolveTimeout)
+	defer cancel()
+
+	resp, err := srv.race(ctx, req, upstreams)
+	if err != nil {
+		slog.Warn("dns: no upstream answered", "error", err)
+	}
+
+	return srv.cache.finish(key, lookup, resp)
+}
+
+func (srv *Server) answer(req *dns.Msg, stored *entry) *dns.Msg {
+	if stored == nil {
+		return servfail(req)
+	}
+
+	resp := srv.cache.reply(stored)
+	if resp == nil {
+		return servfail(req)
+	}
+
+	return resp
 }
 
 // answerLocal answers registered device names (NAME.<domain> or NAME), anything else under
@@ -98,7 +168,7 @@ func (srv *Server) answerLocal(ctx context.Context, req *dns.Msg, state store.St
 			resp.Answer = append(resp.Answer, addressRecords(question, addr)...)
 		}
 
-		return resp
+		return withSOA(resp, qname, domain)
 	}
 
 	label, local := localLabel(qname, domain)
@@ -107,11 +177,38 @@ func (srv *Server) answerLocal(ctx context.Context, req *dns.Msg, state store.St
 	}
 
 	resp := reply(req)
-	if label != "" { // the zone apex exists, with no records; anything else is unknown
+
+	switch {
+	case label != "": // the zone apex exists, with only its SOA; anything else is unknown
 		resp.Rcode = dns.RcodeNameError
+	case question.Qtype == dns.TypeSOA || question.Qtype == dns.TypeANY:
+		resp.Answer = append(resp.Answer, soa(domain))
+	}
+
+	return withSOA(resp, qname, domain)
+}
+
+// withSOA adds zone's SOA to an answer with no records for a name in zone, so clients
+// cache the negative answer for negativeTTL seconds only (RFC 2308).
+func withSOA(resp *dns.Msg, qname, zone string) *dns.Msg {
+	if len(resp.Answer) == 0 && dns.IsSubDomain(zone, qname) {
+		resp.Ns = append(resp.Ns, soa(zone))
 	}
 
 	return resp
+}
+
+// soa is dns-home's SOA for zone, named as RFC 6303 does.
+func soa(zone string) *dns.SOA {
+	return &dns.SOA{
+		Hdr:     dns.RR_Header{Name: zone, Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: negativeTTL},
+		Ns:      "localhost.",
+		Mbox:    "nobody.invalid.",
+		Refresh: 3600,
+		Retry:   1200,
+		Expire:  604800,
+		Minttl:  negativeTTL,
+	}
 }
 
 // addrFor returns the address to answer for dev. A device with a port is served by the
@@ -205,19 +302,36 @@ func (srv *Server) answerPTR(req *dns.Msg, state store.State, domain string) *dn
 		}
 	}
 
-	return nil
-}
-
-func (srv *Server) forward(ctx context.Context, req *dns.Msg, upstreams []string) *dns.Msg {
-	for _, upstream := range upstreams {
-		resp, err := srv.exchange(ctx, req, upstream)
-		if err == nil {
-			return resp
-		}
-
-		slog.Warn("dns: upstream failed", "upstream", upstream, "error", err)
+	zone, private := reverseZone(target)
+	if !private { // public addresses are the internet's to answer
+		return nil
 	}
 
+	resp := reply(req)
+	resp.Rcode = dns.RcodeNameError
+	resp.Ns = append(resp.Ns, soa(zone))
+
+	return resp
+}
+
+// reverseZone returns the RFC 6303 reverse zone of a private, loopback or link-local IPv4
+// address. Those names only mean something on this network, so they're never forwarded.
+func reverseZone(addr netip.Addr) (string, bool) {
+	octets := addr.As4()
+
+	switch {
+	case addr.IsLoopback():
+		return "127.in-addr.arpa.", true
+	case octets[0] == 10:
+		return "10.in-addr.arpa.", true
+	case addr.IsPrivate() || addr.IsLinkLocalUnicast(): // 172.16/12, 192.168/16, 169.254/16
+		return fmt.Sprintf("%d.%d.in-addr.arpa.", octets[1], octets[0]), true
+	default:
+		return "", false
+	}
+}
+
+func servfail(req *dns.Msg) *dns.Msg {
 	resp := new(dns.Msg)
 	resp.SetRcode(req, dns.RcodeServerFailure)
 

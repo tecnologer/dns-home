@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/miekg/dns"
 )
@@ -14,7 +15,90 @@ import (
 // (DNS Flag Day 2020).
 const ednsSize = 1232
 
-var errMismatch = errors.New("reply does not match the query")
+// hedgeDelay is how long an upstream has before the next one is asked as well.
+const hedgeDelay = 100 * time.Millisecond
+
+var (
+	errMismatch    = errors.New("reply does not match the query")
+	errNoUpstreams = errors.New("no upstreams configured")
+)
+
+type attempt struct {
+	resp *dns.Msg
+	err  error
+}
+
+// race asks upstreams in order, also asking the next one when the last is slower than
+// hedgeDelay or fails. The first NOERROR or NXDOMAIN wins and the other attempts are
+// cancelled. With no winner it returns the first reply, or every error.
+func (srv *Server) race(ctx context.Context, req *dns.Msg, upstreams []string) (*dns.Msg, error) {
+	if len(upstreams) == 0 {
+		return nil, errNoUpstreams
+	}
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	results := make(chan attempt, len(upstreams)) // buffered: a cancelled attempt never blocks
+	launch := func(upstream string) {
+		go func() {
+			resp, err := srv.exchange(ctx, req, upstream)
+			results <- attempt{resp: resp, err: err}
+		}()
+	}
+
+	timer := time.NewTimer(hedgeDelay)
+	defer timer.Stop()
+
+	launch(upstreams[0])
+
+	next, pending := 1, 1
+
+	var lost []attempt
+
+	for pending > 0 {
+		select {
+		case <-timer.C:
+		case result := <-results:
+			pending--
+
+			if result.err == nil && wins(result.resp) {
+				return result.resp, nil
+			}
+
+			lost = append(lost, result)
+		}
+
+		if next < len(upstreams) {
+			launch(upstreams[next])
+			next++
+			pending++
+
+			timer.Reset(hedgeDelay)
+		}
+	}
+
+	return firstReply(lost)
+}
+
+func wins(resp *dns.Msg) bool {
+	return resp.Rcode == dns.RcodeSuccess || resp.Rcode == dns.RcodeNameError
+}
+
+// firstReply returns the first reply among attempts that didn't win, or all their errors.
+func firstReply(lost []attempt) (*dns.Msg, error) {
+	var errs []error
+
+	for _, result := range lost {
+		if result.err == nil {
+			return result.resp, nil
+		}
+
+		errs = append(errs, result.err)
+	}
+
+	return nil, errors.Join(errs...)
+}
 
 // exchange asks upstream the client's question with a query of dns-home's own: a fresh
 // random ID and its own OPT, keeping only RD, CD and DO from the client. A truncated
@@ -22,9 +106,9 @@ var errMismatch = errors.New("reply does not match the query")
 func (srv *Server) exchange(ctx context.Context, req *dns.Msg, upstream string) (*dns.Msg, error) {
 	query := upstreamQuery(req)
 
-	resp, _, err := srv.udp.ExchangeContext(ctx, query, upstream)
+	resp, err := ask(ctx, srv.udp, query, upstream)
 	if err == nil && resp.Truncated {
-		resp, _, err = srv.tcp.ExchangeContext(ctx, query, upstream)
+		resp, err = ask(ctx, srv.tcp, query, upstream)
 	}
 
 	if err != nil {
@@ -34,6 +118,28 @@ func (srv *Server) exchange(ctx context.Context, req *dns.Msg, upstream string) 
 	err = checkReply(query, resp)
 	if err != nil {
 		return nil, fmt.Errorf("asking %s: %w", upstream, err)
+	}
+
+	return resp, nil
+}
+
+// ask sends query on a new connection, which also gives each UDP query a random source
+// port. miekg/dns honours a context's deadline but not its cancellation, so cancelling
+// ctx closes the connection.
+func ask(ctx context.Context, client *dns.Client, query *dns.Msg, upstream string) (*dns.Msg, error) {
+	conn, err := client.DialContext(ctx, upstream)
+	if err != nil {
+		return nil, fmt.Errorf("dialing: %w", err)
+	}
+
+	defer func() { _ = conn.Close() }()
+
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+
+	resp, _, err := client.ExchangeWithConnContext(ctx, query, conn)
+	if err != nil {
+		return nil, fmt.Errorf("exchanging: %w", err)
 	}
 
 	return resp, nil
@@ -73,13 +179,17 @@ func checkReply(query, resp *dns.Msg) error {
 func toClient(req, resp *dns.Msg) *dns.Msg {
 	resp.Id = req.Id
 	resp.Question = req.Question
-	resp.Extra = slices.DeleteFunc(resp.Extra, func(record dns.RR) bool { return record.Header().Rrtype == dns.TypeOPT })
+	resp.Extra = slices.DeleteFunc(resp.Extra, isOPT)
 
 	if req.IsEdns0() != nil {
 		resp.SetEdns0(ednsSize, clientDO(req))
 	}
 
 	return resp
+}
+
+func isOPT(record dns.RR) bool {
+	return record.Header().Rrtype == dns.TypeOPT
 }
 
 func clientDO(req *dns.Msg) bool {

@@ -1,9 +1,12 @@
 package resolver
 
 import (
+	"context"
 	"net"
 	"os"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/miekg/dns"
 	"github.com/stretchr/testify/assert"
@@ -24,8 +27,11 @@ func TestForwardUsesOwnQueryID(t *testing.T) {
 		answerA(writer, req)
 	})
 
-	for range 2 {
-		resp := query(t, addr, clientQuery())
+	for _, name := range []string{"example.com.", "example.org."} { // two names: the cache answers a repeat
+		req := clientQuery()
+		req.Question[0].Name = name
+
+		resp := query(t, addr, req)
 		assert.Equal(t, uint16(clientID), resp.Id, "the client gets its own ID back")
 	}
 
@@ -166,7 +172,7 @@ func TestForwardRebuildsClientOPT(t *testing.T) {
 	t.Parallel()
 
 	addr := startForwarder(t, func(writer dns.ResponseWriter, req *dns.Msg) {
-		resp := aReply(req)
+		resp := aReply(req, "9.9.9.9")
 		resp.SetEdns0(4096, true)
 		opt := resp.IsEdns0()
 		opt.Option = append(opt.Option, &dns.EDNS0_NSID{Code: dns.EDNS0NSID, Nsid: "6e73"})
@@ -221,17 +227,151 @@ func TestForwardTruncatedRetriesTCP(t *testing.T) {
 	assert.Equal(t, "9.9.9.9", firstAnswer(t, resp))
 }
 
-// startForwarder starts a resolver with no devices whose only upstream runs handler.
-func startForwarder(t *testing.T, handler dns.HandlerFunc) string {
+func TestForwardHedges(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		upstreams []dns.HandlerFunc
+		rcode     int
+		answer    string
+	}{
+		{
+			name:      "primary_answers",
+			upstreams: []dns.HandlerFunc{answering("1.1.1.1"), answering("2.2.2.2")},
+			rcode:     dns.RcodeSuccess,
+			answer:    "1.1.1.1",
+		},
+		{
+			name:      "silent_primary_hedged",
+			upstreams: []dns.HandlerFunc{silent, answering("2.2.2.2")},
+			rcode:     dns.RcodeSuccess,
+			answer:    "2.2.2.2",
+		},
+		{
+			name:      "nxdomain_wins",
+			upstreams: []dns.HandlerFunc{failing(dns.RcodeNameError), answering("2.2.2.2")},
+			rcode:     dns.RcodeNameError,
+		},
+		{
+			name:      "servfail_tries_next",
+			upstreams: []dns.HandlerFunc{failing(dns.RcodeServerFailure), answering("2.2.2.2")},
+			rcode:     dns.RcodeSuccess,
+			answer:    "2.2.2.2",
+		},
+		{
+			name:      "no_winner_returns_first_reply",
+			upstreams: []dns.HandlerFunc{failing(dns.RcodeRefused), silent},
+			rcode:     dns.RcodeRefused,
+		},
+		{
+			name:      "all_silent_servfail",
+			upstreams: []dns.HandlerFunc{silent, silent},
+			rcode:     dns.RcodeServerFailure,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			addr := startForwarder(t, test.upstreams...)
+
+			start := time.Now()
+			resp := query(t, addr, clientQuery())
+			elapsed := time.Since(start)
+
+			require.Equal(t, dns.RcodeToString[test.rcode], dns.RcodeToString[resp.Rcode])
+			assert.Equal(t, test.answer, firstAnswer(t, resp))
+			// Asking in turn took 2 s per silent upstream; the whole lookup now has 1.5 s.
+			assert.Less(t, elapsed, 1700*time.Millisecond)
+		})
+	}
+}
+
+func TestForwardSilentPrimaryCostsLittle(t *testing.T) {
+	t.Parallel()
+
+	addr := startForwarder(t, silent, answering("2.2.2.2"))
+
+	start := time.Now()
+	resp := query(t, addr, clientQuery())
+	elapsed := time.Since(start)
+
+	assert.Equal(t, "2.2.2.2", firstAnswer(t, resp))
+	assert.Less(t, elapsed, time.Second, "about one hedge delay, not a timeout")
+}
+
+func TestExchangeStopsWhenCancelled(t *testing.T) {
+	t.Parallel()
+
+	srv := New(testStore(t, t.TempDir()), arp.New(os.DevNull), true)
+	upstream := startDNS(t, dns.HandlerFunc(silent))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(50*time.Millisecond, cancel)
+
+	start := time.Now()
+	_, err := srv.exchange(ctx, clientQuery(), upstream)
+	require.Error(t, err)
+	assert.Less(t, time.Since(start), time.Second, "a cancelled attempt must not wait for its read timeout")
+}
+
+func TestNotifyNotForwarded(t *testing.T) {
+	t.Parallel()
+
+	var count atomic.Int32
+
+	req := clientQuery()
+	req.Opcode = dns.OpcodeNotify
+
+	resp := query(t, startForwarder(t, counting(&count, answering("1.1.1.1"))), req)
+	assert.Equal(t, "NOTIMP", dns.RcodeToString[resp.Rcode], "dns-home is no secondary server")
+	assert.Zero(t, count.Load())
+}
+
+// silent is an upstream that never answers.
+func silent(dns.ResponseWriter, *dns.Msg) {}
+
+// answering is an upstream that answers ip.
+func answering(ip string) dns.HandlerFunc {
+	return func(writer dns.ResponseWriter, req *dns.Msg) {
+		_ = writer.WriteMsg(aReply(req, ip))
+	}
+}
+
+// failing is an upstream that answers rcode with no records.
+func failing(rcode int) dns.HandlerFunc {
+	return func(writer dns.ResponseWriter, req *dns.Msg) {
+		resp := new(dns.Msg)
+		resp.SetRcode(req, rcode)
+		_ = writer.WriteMsg(resp)
+	}
+}
+
+// startForwarder starts a resolver with no devices whose upstreams run handlers, in order.
+func startForwarder(t *testing.T, handlers ...dns.HandlerFunc) string {
 	t.Helper()
+
+	return startDNS(t, newForwarder(t, handlers...))
+}
+
+// newForwarder is startForwarder without starting the resolver.
+func newForwarder(t *testing.T, handlers ...dns.HandlerFunc) *Server {
+	t.Helper()
+
+	upstreams := make([]string, 0, len(handlers))
+	for _, handler := range handlers {
+		upstreams = append(upstreams, startDNS(t, handler))
+	}
 
 	states := testStore(t, t.TempDir())
 	require.NoError(t, states.Update(func(state *store.State) error {
-		state.Upstreams = []string{startDNS(t, handler)}
+		state.Upstreams = upstreams
 		return nil
 	}))
 
-	return startDNS(t, New(states, arp.New(os.DevNull), true))
+	return New(states, arp.New(os.DevNull), true)
 }
 
 // startMangler starts a resolver whose upstream answers 9.9.9.9 after mangle changes the reply.
@@ -239,7 +379,7 @@ func startMangler(t *testing.T, mangle func(resp *dns.Msg)) string {
 	t.Helper()
 
 	return startForwarder(t, func(writer dns.ResponseWriter, req *dns.Msg) {
-		resp := aReply(req)
+		resp := aReply(req, "9.9.9.9")
 		mangle(resp)
 		_ = writer.WriteMsg(resp)
 	})
@@ -263,17 +403,17 @@ func query(t *testing.T, addr string, req *dns.Msg) *dns.Msg {
 	return resp
 }
 
-// aReply answers req with 9.9.9.9.
-func aReply(req *dns.Msg) *dns.Msg {
+// aReply answers req with ip.
+func aReply(req *dns.Msg, ip string) *dns.Msg {
 	resp := new(dns.Msg)
 	resp.SetReply(req)
-	resp.Answer = append(resp.Answer, &dns.A{Hdr: header(req.Question[0].Name, dns.TypeA), A: net.ParseIP("9.9.9.9")})
+	resp.Answer = append(resp.Answer, &dns.A{Hdr: header(req.Question[0].Name, dns.TypeA), A: net.ParseIP(ip)})
 
 	return resp
 }
 
 func answerA(writer dns.ResponseWriter, req *dns.Msg) {
-	_ = writer.WriteMsg(aReply(req))
+	_ = writer.WriteMsg(aReply(req, "9.9.9.9"))
 }
 
 func countOPT(resp *dns.Msg) int {
