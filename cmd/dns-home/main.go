@@ -39,7 +39,8 @@ const (
 )
 
 func main() {
-	if err := run(); err != nil {
+	err := run()
+	if err != nil {
 		slog.Error("dns-home failed", "error", err)
 		os.Exit(1)
 	}
@@ -241,7 +242,8 @@ func newServers(cmd *cli.Command, dnsHandler dns.Handler, handler http.Handler, 
 // serveProxy runs the web app proxy. A failure is logged, not fatal: DNS matters more than
 // the proxy, and an update must not take DNS down because port 80 is busy.
 func (srvs *servers) serveProxy(lis service.Listener) {
-	if err := srvs.proxy.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+	err := srvs.proxy.ListenAndServe()
+	if !errors.Is(err, http.ErrServerClosed) {
 		slog.Warn("web app proxy is down, names with a port won't work", "error", lis.ListenError(err))
 	}
 }
@@ -249,7 +251,8 @@ func (srvs *servers) serveProxy(lis service.Listener) {
 // serveTLSProxy runs the HTTPS app proxy until ctx is cancelled. Like serveProxy, a failure is
 // logged, not fatal.
 func (srvs *servers) serveTLSProxy(ctx context.Context, lis service.Listener) {
-	if err := srvs.tlsProxy.ListenAndServe(ctx, lis.Addr); err != nil {
+	err := srvs.tlsProxy.ListenAndServe(ctx, lis.Addr)
+	if err != nil {
 		slog.Warn("HTTPS app proxy is down, HTTPS names need their port", "error", lis.ListenError(err))
 	}
 }

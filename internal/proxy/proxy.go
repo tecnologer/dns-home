@@ -27,7 +27,9 @@ func New(db *store.Store, neigh *arp.NeighbourTable) *Proxy {
 
 func (prx *Proxy) ServeHTTP(writer http.ResponseWriter, req *http.Request) {
 	host := req.Host
-	if hostOnly, _, err := net.SplitHostPort(host); err == nil {
+
+	hostOnly, _, err := net.SplitHostPort(host)
+	if err == nil {
 		host = hostOnly
 	}
 

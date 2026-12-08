@@ -16,7 +16,8 @@ import (
 )
 
 func main() {
-	if err := newCommand().Run(context.Background(), os.Args); err != nil {
+	err := newCommand().Run(context.Background(), os.Args)
+	if err != nil {
 		slog.Error("sign failed", "error", err)
 		os.Exit(1)
 	}
@@ -87,7 +88,8 @@ func sign(_ context.Context, cmd *cli.Command) error {
 
 	sig := ed25519.Sign(ed25519.NewKeyFromSeed(seed), data)
 
-	if err := os.WriteFile(file+".sig", sig, 0o644); err != nil { //nolint:gosec // signatures are public
+	err = os.WriteFile(file+".sig", sig, 0o644) //nolint:gosec // signatures are public
+	if err != nil {
 		return fmt.Errorf("writing signature: %w", err)
 	}
 

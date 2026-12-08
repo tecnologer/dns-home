@@ -73,19 +73,6 @@ func (nt *NeighbourTable) Lookup(mac string) (netip.Addr, bool) {
 	return addr, found
 }
 
-func (nt *NeighbourTable) refresh(ctx context.Context) {
-	table, err := nt.read(ctx)
-	if err != nil {
-		slog.Warn("arp: refresh failed", "error", err)
-		return
-	}
-
-	nt.mu.Lock()
-	nt.table = table
-	nt.refreshed = time.Now()
-	nt.mu.Unlock()
-}
-
 // Run refreshes the table every 30s and sweeps the local subnets every 5 min until ctx ends.
 func (nt *NeighbourTable) Run(ctx context.Context) {
 	nt.refresh(ctx)
@@ -128,6 +115,19 @@ func (nt *NeighbourTable) Rescan(ctx context.Context) {
 	}
 
 	nt.refresh(ctx)
+}
+
+func (nt *NeighbourTable) refresh(ctx context.Context) {
+	table, err := nt.read(ctx)
+	if err != nil {
+		slog.Warn("arp: refresh failed", "error", err)
+		return
+	}
+
+	nt.mu.Lock()
+	nt.table = table
+	nt.refreshed = time.Now()
+	nt.mu.Unlock()
 }
 
 // sweeper runs one sweep at a time, on request, until ctx ends.

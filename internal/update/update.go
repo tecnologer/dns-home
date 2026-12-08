@@ -62,7 +62,8 @@ func Run(ctx context.Context, cmd *cli.Command) error {
 		return nil
 	}
 
-	if err := service.RequireRoot(); err != nil {
+	err = service.RequireRoot()
+	if err != nil {
 		return fmt.Errorf("update: %w", err)
 	}
 
@@ -71,7 +72,8 @@ func Run(ctx context.Context, cmd *cli.Command) error {
 		return fmt.Errorf("fetching %s: %w", tag, err)
 	}
 
-	if err := swapBinary(ctx, rel.bin, version); err != nil {
+	err = swapBinary(ctx, rel.bin, version)
+	if err != nil {
 		return fmt.Errorf("installing %s: %w", tag, err)
 	}
 
@@ -92,12 +94,14 @@ func fetchRelease(ctx context.Context, tag, version string) (release, error) {
 
 	files := map[string][]byte{"checksums.txt": nil, "checksums.txt.sig": nil, asset: nil}
 	for name := range files {
-		if files[name], err = download(ctx, base+name, version); err != nil {
+		files[name], err = download(ctx, base+name, version)
+		if err != nil {
 			return release{}, fmt.Errorf("downloading %s: %w", name, err)
 		}
 	}
 
-	if err := verifyRelease(pub, files["checksums.txt"], files["checksums.txt.sig"], asset, files[asset]); err != nil {
+	err = verifyRelease(pub, files["checksums.txt"], files["checksums.txt.sig"], asset, files[asset])
+	if err != nil {
 		return release{}, fmt.Errorf("refusing to install %s: %w", tag, err)
 	}
 
@@ -109,16 +113,21 @@ func swapBinary(ctx context.Context, bin []byte, version string) error {
 	backup := service.BinPath + ".old"
 
 	_ = os.Remove(backup) // leftover from an earlier failed update
-	if err := os.Link(service.BinPath, backup); err != nil {
+
+	err := os.Link(service.BinPath, backup)
+	if err != nil {
 		return fmt.Errorf("backing up current binary: %w", err)
 	}
 
-	if err := service.ReplaceFile(service.BinPath, bytes.NewReader(bin)); err != nil {
+	err = service.ReplaceFile(service.BinPath, bytes.NewReader(bin))
+	if err != nil {
 		return fmt.Errorf("installing new binary: %w", err)
 	}
 
-	if err := restartAndCheck(ctx); err != nil {
-		if rollbackErr := os.Rename(backup, service.BinPath); rollbackErr != nil {
+	err = restartAndCheck(ctx)
+	if err != nil {
+		rollbackErr := os.Rename(backup, service.BinPath)
+		if rollbackErr != nil {
 			return fmt.Errorf("new version failed (%w) and rollback failed: %w", err, rollbackErr)
 		}
 
@@ -133,7 +142,8 @@ func swapBinary(ctx context.Context, bin []byte, version string) error {
 }
 
 func restartAndCheck(ctx context.Context) error {
-	if err := service.RunCmd(ctx, "systemctl", "restart", service.Name); err != nil {
+	err := service.RunCmd(ctx, "systemctl", "restart", service.Name)
+	if err != nil {
 		return fmt.Errorf("restarting: %w", err)
 	}
 
@@ -143,7 +153,8 @@ func restartAndCheck(ctx context.Context) error {
 	case <-time.After(restartSettle):
 	}
 
-	if err := service.RunCmd(ctx, "systemctl", "is-active", "--quiet", service.Name); err != nil {
+	err = service.RunCmd(ctx, "systemctl", "is-active", "--quiet", service.Name)
+	if err != nil {
 		return fmt.Errorf("checking service: %w", err)
 	}
 
@@ -192,7 +203,8 @@ func LatestRelease(ctx context.Context, version string) (string, error) {
 		TagName string `json:"tag_name"`
 	}
 
-	if err := json.Unmarshal(body, &rel); err != nil {
+	err = json.Unmarshal(body, &rel)
+	if err != nil {
 		return "", fmt.Errorf("decoding release: %w", err)
 	}
 

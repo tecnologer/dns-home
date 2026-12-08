@@ -64,7 +64,8 @@ func (hash *Hasher) Verify(password, encoded string) bool {
 
 	var threads uint8
 
-	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &memory, &iterations, &threads); err != nil {
+	_, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &memory, &iterations, &threads)
+	if err != nil {
 		return false
 	}
 

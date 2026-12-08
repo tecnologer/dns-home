@@ -45,9 +45,20 @@ func protocolLabels() []struct {
 		Proto Protocol
 		Label string
 	}{
-		{ProtoHTTP, "HTTP"}, {ProtoHTTPS, "HTTPS"}, {"ssh", "SSH"}, {"sftp", "SFTP"}, {"ftp", "FTP"},
-		{"smb", "SMB"}, {"rdp", "RDP"}, {"vnc", "VNC"}, {"mqtt", "MQTT"}, {"rtsp", "RTSP"},
-		{"mysql", "MySQL"}, {"postgresql", "PostgreSQL"}, {"redis", "Redis"}, {"telnet", "Telnet"},
+		{ProtoHTTP, "HTTP"},
+		{ProtoHTTPS, "HTTPS"},
+		{"ssh", "SSH"},
+		{"sftp", "SFTP"},
+		{"ftp", "FTP"},
+		{"smb", "SMB"},
+		{"rdp", "RDP"},
+		{"vnc", "VNC"},
+		{"mqtt", "MQTT"},
+		{"rtsp", "RTSP"},
+		{"mysql", "MySQL"},
+		{"postgresql", "PostgreSQL"},
+		{"redis", "Redis"},
+		{"telnet", "Telnet"},
 		{ProtoOther, "Other"},
 	}
 }
@@ -142,9 +153,48 @@ func (svc *Service) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// NewDevice validates a name, a target that is either an IP or a MAC address, and optional
+// services, one "NAME PORT" per line.
+func NewDevice(name, target, services string) (Device, error) {
+	dev := Device{Name: strings.ToLower(strings.Trim(strings.TrimSpace(name), "."))}
+
+	err := validName(dev.Name)
+	if err != nil {
+		return dev, err
+	}
+
+	dev.Services, err = parseServices(services, dev.Name)
+	if err != nil {
+		return dev, err
+	}
+
+	dev.IP, dev.MAC, err = parseTarget(strings.TrimSpace(target))
+
+	return dev, err
+}
+
 // ServiceHost returns the name svc answers to, without the domain.
 func (dev Device) ServiceHost(svc Service) string {
 	return svc.Name + "." + dev.Name
+}
+
+func (dev Device) Target() string {
+	if dev.MAC != "" {
+		return dev.MAC
+	}
+
+	return dev.IP
+}
+
+// Addr returns the device's current address, using lookupMAC for MAC devices.
+func (dev Device) Addr(lookupMAC func(mac string) (netip.Addr, bool)) (netip.Addr, bool) {
+	if dev.MAC != "" {
+		return lookupMAC(dev.MAC)
+	}
+
+	addr, err := netip.ParseAddr(dev.IP)
+
+	return addr, err == nil
 }
 
 // asService returns the device svc is served as: dev's address with svc's name, and svc's
@@ -157,17 +207,6 @@ func (dev Device) asService(svc Service) Device {
 	}
 
 	return served
-}
-
-// Addr returns the device's current address, using lookupMAC for MAC devices.
-func (dev Device) Addr(lookupMAC func(mac string) (netip.Addr, bool)) (netip.Addr, bool) {
-	if dev.MAC != "" {
-		return lookupMAC(dev.MAC)
-	}
-
-	addr, err := netip.ParseAddr(dev.IP)
-
-	return addr, err == nil
 }
 
 type Admin struct {
@@ -184,23 +223,6 @@ type State struct {
 	// SetupPending is whether the first-run wizard still runs after the admin was created.
 	// Older state files lack it, which reads as finished.
 	SetupPending bool `json:"setup_pending,omitempty"`
-}
-
-func (st State) clone() State {
-	copied := st
-	copied.Devices = slices.Clone(st.Devices)
-	copied.Upstreams = slices.Clone(st.Upstreams)
-
-	for idx := range copied.Devices {
-		copied.Devices[idx].Services = slices.Clone(copied.Devices[idx].Services)
-	}
-
-	if st.Admin != nil {
-		admin := *st.Admin
-		copied.Admin = &admin
-	}
-
-	return copied
 }
 
 func (st State) FindDevice(name string) (Device, int) {
@@ -240,6 +262,23 @@ func (st State) Lookup(host string) (Device, bool) {
 	return Device{}, false
 }
 
+func (st State) clone() State {
+	copied := st
+	copied.Devices = slices.Clone(st.Devices)
+	copied.Upstreams = slices.Clone(st.Upstreams)
+
+	for idx := range copied.Devices {
+		copied.Devices[idx].Services = slices.Clone(copied.Devices[idx].Services)
+	}
+
+	if st.Admin != nil {
+		admin := *st.Admin
+		copied.Admin = &admin
+	}
+
+	return copied
+}
+
 // Store keeps the whole state in memory and persists every change to a JSON file.
 type Store struct {
 	mu   sync.RWMutex
@@ -257,7 +296,8 @@ func Open(path string) (*Store, error) {
 	case err != nil:
 		return nil, fmt.Errorf("reading state: %w", err)
 	default:
-		if err := json.Unmarshal(data, &store.st); err != nil {
+		err := json.Unmarshal(data, &store.st)
+		if err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
 	}
@@ -287,17 +327,20 @@ func (store *Store) HasAdmin() bool {
 	return store.st.Admin != nil
 }
 
-// Update applies fn to a copy of the state and saves it; on any error nothing changes.
-func (store *Store) Update(fn func(*State) error) error {
+// Update applies apply to a copy of the state and saves it; on any error nothing changes.
+func (store *Store) Update(apply func(*State) error) error {
 	store.mu.Lock()
 	defer store.mu.Unlock()
 
 	next := store.st.clone()
-	if err := fn(&next); err != nil {
+
+	err := apply(&next)
+	if err != nil {
 		return err
 	}
 
-	if err := writeAtomic(store.path, next); err != nil {
+	err = writeAtomic(store.path, next)
+	if err != nil {
 		return fmt.Errorf("saving state: %w", err)
 	}
 
@@ -319,11 +362,13 @@ func writeAtomic(path string, state State) error {
 
 	defer func() { _ = os.Remove(file.Name()) }() // no-op after a successful rename
 
-	if err := writeDurably(file, data); err != nil {
+	err = writeDurably(file, data)
+	if err != nil {
 		return fmt.Errorf("writing %s: %w", file.Name(), err)
 	}
 
-	if err := os.Rename(file.Name(), path); err != nil {
+	err = os.Rename(file.Name(), path)
+	if err != nil {
 		return fmt.Errorf("replacing %s: %w", path, err)
 	}
 
@@ -332,17 +377,20 @@ func writeAtomic(path string, state State) error {
 
 // writeDurably writes data, flushes it to disk and closes file, so a rename after it can't publish a torn file.
 func writeDurably(file *os.File, data []byte) error {
-	if _, err := file.Write(data); err != nil {
+	_, err := file.Write(data)
+	if err != nil {
 		_ = file.Close()
 		return fmt.Errorf("writing: %w", err)
 	}
 
-	if err := file.Sync(); err != nil {
+	err = file.Sync()
+	if err != nil {
 		_ = file.Close()
 		return fmt.Errorf("syncing: %w", err)
 	}
 
-	if err := file.Close(); err != nil {
+	err = file.Close()
+	if err != nil {
 		return fmt.Errorf("closing: %w", err)
 	}
 
@@ -352,25 +400,6 @@ func writeDurably(file *os.File, data []byte) error {
 var labelRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 var errName = errors.New("name must be letters, digits or hyphens, optionally in dot-separated parts like moonraker.k1c")
-
-// NewDevice validates a name, a target that is either an IP or a MAC address, and optional
-// services, one "NAME PORT" per line.
-func NewDevice(name, target, services string) (Device, error) {
-	dev := Device{Name: strings.ToLower(strings.Trim(strings.TrimSpace(name), "."))}
-	if err := validName(dev.Name); err != nil {
-		return dev, err
-	}
-
-	var err error
-
-	if dev.Services, err = parseServices(services, dev.Name); err != nil {
-		return dev, err
-	}
-
-	dev.IP, dev.MAC, err = parseTarget(strings.TrimSpace(target))
-
-	return dev, err
-}
 
 // parseServices parses one "NAME PORT" (or "NAME:PORT") per line, skipping blank lines.
 // An optional third field is the protocol, HTTP when it's missing.
@@ -452,12 +481,13 @@ func parsePort(raw string) (uint16, error) {
 
 // parseTarget returns the target as a normalised IP or MAC address; exactly one is set.
 func parseTarget(target string) (string, string, error) {
-	if hw, err := net.ParseMAC(target); err == nil {
-		if len(hw) != macLen {
+	mac, err := net.ParseMAC(target)
+	if err == nil {
+		if len(mac) != macLen {
 			return "", "", errors.New("MAC address must have 6 bytes, like aa:bb:cc:dd:ee:ff")
 		}
 
-		return "", hw.String(), nil
+		return "", mac.String(), nil
 	}
 
 	addr, err := netip.ParseAddr(target)
@@ -466,14 +496,6 @@ func parseTarget(target string) (string, string, error) {
 	}
 
 	return addr.Unmap().String(), "", nil
-}
-
-func (dev Device) Target() string {
-	if dev.MAC != "" {
-		return dev.MAC
-	}
-
-	return dev.IP
 }
 
 func NormalizeDomain(raw string) (string, error) {
@@ -527,7 +549,8 @@ func NormalizeUpstreams(raw string) ([]string, error) {
 	var out []string
 
 	for field := range strings.FieldsSeq(strings.ReplaceAll(raw, ",", " ")) {
-		if addrPort, err := netip.ParseAddrPort(field); err == nil {
+		addrPort, err := netip.ParseAddrPort(field)
+		if err == nil {
 			out = append(out, addrPort.String())
 			continue
 		}

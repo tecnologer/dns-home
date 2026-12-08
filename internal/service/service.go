@@ -89,7 +89,8 @@ ExecStart=%[2]s update
 // UpdateTrigger returns the file the web UI creates to start an update, or "" when install
 // didn't set up the unit that watches for it.
 func UpdateTrigger(stateDir string) string {
-	if _, err := os.Stat(updatePathUnitPath); err != nil {
+	_, err := os.Stat(updatePathUnitPath)
+	if err != nil {
 		return ""
 	}
 
@@ -107,7 +108,8 @@ func updateUnits(stateDir string) map[string]string {
 }
 
 func Install(ctx context.Context, cmd *cli.Command) error {
-	if err := RequireRoot(); err != nil {
+	err := RequireRoot()
+	if err != nil {
 		return fmt.Errorf("install: %w", err)
 	}
 
@@ -179,7 +181,8 @@ func validateInstallFlags(stateDir string, addrs Addrs) (string, error) {
 	}
 
 	for _, lis := range optionalListeners(addrs) {
-		if err := validOptionalAddr(lis); err != nil {
+		err := validOptionalAddr(lis)
+		if err != nil {
 			return "", fmt.Errorf("optional listener: %w", err)
 		}
 	}
@@ -193,7 +196,8 @@ func validOptionalAddr(lis Listener) error {
 		return nil
 	}
 
-	if _, _, err := net.SplitHostPort(lis.Addr); err != nil || strings.ContainsAny(lis.Addr, unsafePathChar) {
+	_, _, err := net.SplitHostPort(lis.Addr)
+	if err != nil || strings.ContainsAny(lis.Addr, unsafePathChar) {
 		return fmt.Errorf("invalid %s %q, expected something like %s, or %s= to turn it off", lis.Flag, lis.Addr, lis.example, lis.Flag)
 	}
 
@@ -204,19 +208,22 @@ func validOptionalAddr(lis Listener) error {
 // service needs is free, so a taken port fails here with a clear message instead of in a restart loop.
 func preflight(ctx context.Context, addrs Addrs) error {
 	if isActive(ctx, Name) {
-		if err := RunCmd(ctx, "systemctl", "stop", Name); err != nil {
+		err := RunCmd(ctx, "systemctl", "stop", Name)
+		if err != nil {
 			return fmt.Errorf("stopping the running service: %w", err)
 		}
 	}
 
-	if err := freePort53(ctx); err != nil {
+	err := freePort53(ctx)
+	if err != nil {
 		return fmt.Errorf("freeing port 53 from systemd-resolved: %w", err)
 	}
 
 	var problems []error
 
 	for _, lis := range Listeners(addrs) {
-		if err := lis.Check(ctx); err != nil {
+		err := lis.Check(ctx)
+		if err != nil {
 			problems = append(problems, err)
 		}
 	}
@@ -235,11 +242,13 @@ func prepareStateDir(ctx context.Context, stateDir string) error {
 		return fmt.Errorf("creating user %s: %w", User, err)
 	}
 
-	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+	err = os.MkdirAll(stateDir, 0o700)
+	if err != nil {
 		return fmt.Errorf("creating %s: %w", stateDir, err)
 	}
 
-	if err := os.Chown(stateDir, uid, gid); err != nil {
+	err = os.Chown(stateDir, uid, gid)
+	if err != nil {
 		return fmt.Errorf("chown %s: %w", stateDir, err)
 	}
 
@@ -260,7 +269,8 @@ func reportInstalled(ctx context.Context, stateDir, httpsPort string) {
 }
 
 func Uninstall(ctx context.Context, cmd *cli.Command) error {
-	if err := RequireRoot(); err != nil {
+	err := RequireRoot()
+	if err != nil {
 		return fmt.Errorf("uninstall: %w", err)
 	}
 
@@ -268,16 +278,19 @@ func Uninstall(ctx context.Context, cmd *cli.Command) error {
 	_ = RunCmd(ctx, "systemctl", "disable", "--now", Name)
 
 	for _, path := range []string{unitPath, updatePathUnitPath, updateServiceUnitPath, BinPath, BinPath + ".old"} {
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		err := os.Remove(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("removing %s: %w", path, err)
 		}
 	}
 
-	if err := RunCmd(ctx, "systemctl", "daemon-reload"); err != nil {
+	err = RunCmd(ctx, "systemctl", "daemon-reload")
+	if err != nil {
 		return fmt.Errorf("reloading systemd: %w", err)
 	}
 
-	if err := os.Remove(resolvedDropIn); err == nil {
+	err = os.Remove(resolvedDropIn)
+	if err == nil {
 		_ = RunCmd(ctx, "systemctl", "restart", "systemd-resolved")
 	}
 
@@ -291,11 +304,13 @@ func Uninstall(ctx context.Context, cmd *cli.Command) error {
 
 // purge deletes the state directory and the service user.
 func purge(ctx context.Context, stateDir string) error {
-	if _, err := os.Stat(filepath.Join(stateDir, "state.json")); stateDir != store.DefaultStateDir && err != nil {
+	_, err := os.Stat(filepath.Join(stateDir, "state.json"))
+	if stateDir != store.DefaultStateDir && err != nil {
 		return fmt.Errorf("refusing to delete %s: it doesn't look like a dns-home state directory", stateDir)
 	}
 
-	if err := os.RemoveAll(stateDir); err != nil {
+	err = os.RemoveAll(stateDir)
+	if err != nil {
 		return fmt.Errorf("removing %s: %w", stateDir, err)
 	}
 
@@ -318,7 +333,8 @@ func RunCmd(ctx context.Context, name string, args ...string) error {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 
-	if err := cmd.Run(); err != nil {
+	err := cmd.Run()
+	if err != nil {
 		return fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
 	}
 
@@ -332,7 +348,8 @@ func copySelf() error {
 		return fmt.Errorf("finding own binary: %w", err)
 	}
 
-	if src, err = filepath.EvalSymlinks(src); err != nil {
+	src, err = filepath.EvalSymlinks(src)
+	if err != nil {
 		return fmt.Errorf("resolving own binary: %w", err)
 	}
 
@@ -361,16 +378,19 @@ func ReplaceFile(path string, src io.Reader) error {
 
 	defer func() { _ = os.Remove(tmp) }() // no-op after a successful rename
 
-	if _, err := io.Copy(out, src); err != nil {
+	_, err = io.Copy(out, src)
+	if err != nil {
 		_ = out.Close()
 		return fmt.Errorf("writing %s: %w", tmp, err)
 	}
 
-	if err := out.Close(); err != nil {
+	err = out.Close()
+	if err != nil {
 		return fmt.Errorf("closing %s: %w", tmp, err)
 	}
 
-	if err := os.Rename(tmp, path); err != nil {
+	err = os.Rename(tmp, path)
+	if err != nil {
 		return fmt.Errorf("replacing %s: %w", path, err)
 	}
 
@@ -380,11 +400,13 @@ func ReplaceFile(path string, src io.Reader) error {
 func ensureUser(ctx context.Context) (int, int, error) {
 	usr, err := user.Lookup(User)
 	if err != nil {
-		if err := RunCmd(ctx, "useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", User); err != nil {
+		err = RunCmd(ctx, "useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", User)
+		if err != nil {
 			return 0, 0, fmt.Errorf("creating user %s: %w", User, err)
 		}
 
-		if usr, err = user.Lookup(User); err != nil {
+		usr, err = user.Lookup(User)
+		if err != nil {
 			return 0, 0, fmt.Errorf("looking up new user: %w", err)
 		}
 	}
@@ -412,21 +434,26 @@ func freePort53(ctx context.Context) error {
 		return nil // stock Raspberry Pi OS: nothing to do
 	}
 
-	if err := os.MkdirAll(filepath.Dir(resolvedDropIn), 0o755); err != nil {
+	err := os.MkdirAll(filepath.Dir(resolvedDropIn), 0o755)
+	if err != nil {
 		return fmt.Errorf("creating %s: %w", filepath.Dir(resolvedDropIn), err)
 	}
 
-	if err := os.WriteFile(resolvedDropIn, []byte("[Resolve]\nDNSStubListener=no\n"), 0o644); err != nil {
+	err = os.WriteFile(resolvedDropIn, []byte("[Resolve]\nDNSStubListener=no\n"), 0o644)
+	if err != nil {
 		return fmt.Errorf("writing %s: %w", resolvedDropIn, err)
 	}
 
 	// The stub resolv.conf points at 127.0.0.53, which stops answering; use the real upstream list.
-	if target, err := os.Readlink(resolvConf); err == nil && strings.HasSuffix(target, "stub-resolv.conf") {
-		if err := os.Remove(resolvConf); err != nil {
+	target, err := os.Readlink(resolvConf)
+	if err == nil && strings.HasSuffix(target, "stub-resolv.conf") {
+		err := os.Remove(resolvConf)
+		if err != nil {
 			return fmt.Errorf("removing %s: %w", resolvConf, err)
 		}
 
-		if err := os.Symlink("/run/systemd/resolve/resolv.conf", resolvConf); err != nil {
+		err = os.Symlink("/run/systemd/resolve/resolv.conf", resolvConf)
+		if err != nil {
 			return fmt.Errorf("linking %s: %w", resolvConf, err)
 		}
 	}
@@ -437,7 +464,8 @@ func freePort53(ctx context.Context) error {
 // waitForFingerprint waits for the service to create its certificate on first start.
 func waitForFingerprint(ctx context.Context, certPath string) string {
 	for range certWaitTries {
-		if data, err := os.ReadFile(certPath); err == nil {
+		data, err := os.ReadFile(certPath)
+		if err == nil {
 			if block, _ := pem.Decode(data); block != nil {
 				return cert.Fingerprint(block.Bytes)
 			}

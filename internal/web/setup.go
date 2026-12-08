@@ -109,7 +109,8 @@ func (web *Web) setupPost(writer http.ResponseWriter, req *http.Request) {
 	secret := req.PostFormValue("secret")
 	password := req.PostFormValue("password")
 
-	if err := checkNewPassword(password, req.PostFormValue("confirm")); err != nil {
+	err := checkNewPassword(password, req.PostFormValue("confirm"))
+	if err != nil {
 		web.renderSetup(writer, http.StatusBadRequest, secret, sentence(err), focusPassword)
 		return
 	}
@@ -124,7 +125,7 @@ func (web *Web) setupPost(writer http.ResponseWriter, req *http.Request) {
 
 	hash := web.hash.Hash(password)
 
-	err := web.store.Update(func(state *store.State) error {
+	err = web.store.Update(func(state *store.State) error {
 		if state.Admin != nil {
 			return errAlreadySetUp
 		}
@@ -315,7 +316,8 @@ func (web *Web) setupDeviceGet(writer http.ResponseWriter, req *http.Request) {
 // routerAddr returns host (an address, with or without a port) when it's one to give a
 // router: a private IPv4 address. Names, loopback and IPv6 aren't.
 func routerAddr(host string) (netip.Addr, bool) {
-	if name, _, err := net.SplitHostPort(host); err == nil {
+	name, _, err := net.SplitHostPort(host)
+	if err == nil {
 		host = name
 	}
 

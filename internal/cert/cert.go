@@ -31,7 +31,8 @@ const (
 func LoadOrCreate(dir string) (tls.Certificate, string, error) {
 	certPath, keyPath := filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
 
-	if cert, err := tls.LoadX509KeyPair(certPath, keyPath); err == nil {
+	cert, err := tls.LoadX509KeyPair(certPath, keyPath)
+	if err == nil {
 		return cert, Fingerprint(cert.Certificate[0]), nil
 	}
 
@@ -40,15 +41,17 @@ func LoadOrCreate(dir string) (tls.Certificate, string, error) {
 		return tls.Certificate{}, "", fmt.Errorf("generating a self-signed certificate: %w", err)
 	}
 
-	if err := os.WriteFile(keyPath, keyPEM, 0o600); err != nil {
+	err = os.WriteFile(keyPath, keyPEM, 0o600)
+	if err != nil {
 		return tls.Certificate{}, "", fmt.Errorf("writing key: %w", err)
 	}
 
-	if err := os.WriteFile(certPath, certPEM, 0o644); err != nil {
+	err = os.WriteFile(certPath, certPEM, 0o644)
+	if err != nil {
 		return tls.Certificate{}, "", fmt.Errorf("writing certificate: %w", err)
 	}
 
-	cert, err := tls.X509KeyPair(certPEM, keyPEM)
+	cert, err = tls.X509KeyPair(certPEM, keyPEM)
 	if err != nil {
 		return tls.Certificate{}, "", fmt.Errorf("loading new certificate: %w", err)
 	}
@@ -136,7 +139,8 @@ const routeProbe = "192.0.2.1:53"
 // default route it falls back to the first LAN-looking address. The first address alone isn't
 // enough: Docker bridges are often listed before the real network card.
 func LANIP(ctx context.Context) string {
-	if addr, err := localAddrToward(ctx, routeProbe); err == nil && addr.Is4() && !addr.IsLoopback() {
+	addr, err := localAddrToward(ctx, routeProbe)
+	if err == nil && addr.Is4() && !addr.IsLoopback() {
 		return addr.String()
 	}
 

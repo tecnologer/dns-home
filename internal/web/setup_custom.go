@@ -146,7 +146,9 @@ func (web *Web) renderDomain(writer http.ResponseWriter, status int, choice dnsC
 
 func (web *Web) setupUpstreamsGet(writer http.ResponseWriter, req *http.Request) {
 	choice := choiceFrom(req.URL.Query())
-	if _, err := store.NormalizeDomain(choice.Domain); err != nil {
+
+	_, err := store.NormalizeDomain(choice.Domain)
+	if err != nil {
 		http.Redirect(writer, req, "/setup/domain", http.StatusSeeOther)
 		return
 	}
@@ -166,7 +168,8 @@ func (web *Web) setupUpstreamsPost(writer http.ResponseWriter, req *http.Request
 
 	ret := req.PostFormValue("return")
 
-	if _, err := choice.upstreams(); err != nil {
+	_, err := choice.upstreams()
+	if err != nil {
 		web.renderUpstreams(writer, http.StatusBadRequest, choice, url.Values{"return": {ret}}, sentence(err))
 		return
 	}
@@ -209,7 +212,9 @@ func (web *Web) renderUpstreams(writer http.ResponseWriter, status int, choice d
 
 	// Custom marked but left out of the test: say why, since nothing else would.
 	customErr := ""
-	if _, err := choice.upstreams(); measured != "" && choice.Provider == customID && err != nil {
+
+	_, err := choice.upstreams()
+	if measured != "" && choice.Provider == customID && err != nil {
 		customErr = err.Error()
 	}
 
@@ -226,12 +231,14 @@ func (web *Web) renderUpstreams(writer http.ResponseWriter, status int, choice d
 func (web *Web) setupReviewGet(writer http.ResponseWriter, req *http.Request) {
 	choice := choiceFrom(req.URL.Query())
 
-	if _, err := store.NormalizeDomain(choice.Domain); err != nil {
+	_, err := store.NormalizeDomain(choice.Domain)
+	if err != nil {
 		http.Redirect(writer, req, "/setup/domain", http.StatusSeeOther)
 		return
 	}
 
-	if _, err := choice.upstreams(); err != nil {
+	_, err = choice.upstreams()
+	if err != nil {
 		next := url.URL{Path: "/setup/upstreams", RawQuery: choice.query("")}
 		http.Redirect(writer, req, next.String(), http.StatusSeeOther)
 

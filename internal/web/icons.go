@@ -42,10 +42,20 @@ type iconOption struct {
 // builtinIcons lists the icons in static/icons.svg, sorted by label.
 func builtinIcons() []iconOption {
 	return []iconOption{
-		{"printer3d", "3D printer"}, {"camera", "Camera"}, {"gamepad", "Console"}, {"desktop", "Desktop"},
-		{"laptop", "Laptop"}, {"chip", "Other"}, {"phone", "Phone"}, {"printer", "Printer"},
-		{"router", "Router"}, {"server", "Server / NAS"}, {"bulb", "Smart home"}, {"speaker", "Speaker"},
-		{"tablet", "Tablet"}, {"tv", "TV"},
+		{"printer3d", "3D printer"},
+		{"camera", "Camera"},
+		{"gamepad", "Console"},
+		{"desktop", "Desktop"},
+		{"laptop", "Laptop"},
+		{"chip", "Other"},
+		{"phone", "Phone"},
+		{"printer", "Printer"},
+		{"router", "Router"},
+		{"server", "Server / NAS"},
+		{"bulb", "Smart home"},
+		{"speaker", "Speaker"},
+		{"tablet", "Tablet"},
+		{"tv", "TV"},
 	}
 }
 
@@ -101,7 +111,8 @@ func (web *Web) submittedIcon(req *http.Request) (string, error) {
 	case icon == "" || isBuiltinIcon(icon):
 		return icon, nil
 	case uploadRe.MatchString(icon):
-		if _, err := os.Stat(filepath.Join(web.iconDir, icon)); err == nil {
+		_, err := os.Stat(filepath.Join(web.iconDir, icon))
+		if err == nil {
 			return icon, nil
 		}
 	}
@@ -118,18 +129,22 @@ func (web *Web) saveUpload(file io.Reader) (string, error) {
 	}
 
 	var out bytes.Buffer
-	if err := png.Encode(&out, squareThumb(img)); err != nil {
+
+	err = png.Encode(&out, squareThumb(img))
+	if err != nil {
 		return "", fmt.Errorf("encoding icon: %w", err)
 	}
 
 	sum := sha256.Sum256(out.Bytes())
 	name := hex.EncodeToString(sum[:16]) + ".png"
 
-	if err := os.MkdirAll(web.iconDir, 0o700); err != nil {
+	err = os.MkdirAll(web.iconDir, 0o700)
+	if err != nil {
 		return "", fmt.Errorf("creating icon dir: %w", err)
 	}
 
-	if err := os.WriteFile(filepath.Join(web.iconDir, name), out.Bytes(), 0o600); err != nil {
+	err = os.WriteFile(filepath.Join(web.iconDir, name), out.Bytes(), 0o600)
+	if err != nil {
 		return "", fmt.Errorf("saving icon: %w", err)
 	}
 

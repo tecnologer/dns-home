@@ -63,7 +63,8 @@ func speedTargets(choice dnsChoice) ([]string, map[string][]string) {
 	}
 
 	if choice.Provider == customID {
-		if custom, err := choice.upstreams(); err == nil {
+		custom, err := choice.upstreams()
+		if err == nil {
 			ids = append(ids, customID)
 			targets[customID] = custom
 		}

@@ -205,7 +205,6 @@ func TestStateLookup(t *testing.T) {
 		wantName string
 		wantOK   bool
 	}{
-
 		{
 			name:     "full_name",
 			host:     "k1c.home.arpa",
