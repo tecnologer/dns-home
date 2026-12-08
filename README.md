@@ -41,7 +41,8 @@ This command:
 - downloads the latest release for your Pi and verifies its checksum;
 - installs it to `/usr/local/bin/dns-home`;
 - creates a `dns-home` system user;
-- installs a systemd service that starts on every boot. If systemd-resolved is running (as on Ubuntu), it turns off its port-53 listener so dns-home can use the port.
+- installs a systemd service that starts on every boot. If systemd-resolved is running (as on Ubuntu), it turns off its port-53 listener so dns-home can use the port;
+- installs a second, small systemd unit that lets the **Update now** button in Settings install updates (see [Update](#update)).
 
 When it finishes, it prints something like:
 
@@ -49,7 +50,11 @@ When it finishes, it prints something like:
 Finish setup at: https://192.168.1.2:8443/setup
 Your browser will warn about the self-signed certificate. Its SHA-256 fingerprint is:
   11:65:B2:4C:...
+
+Then point your router's DHCP DNS server setting to 192.168.1.2.
 ```
+
+The address is the Pi's address on the network your router is on (the one its default route uses), so Docker bridges or other virtual networks on the same machine aren't picked by mistake.
 
 #### If port 80 or 443 is taken
 
@@ -85,9 +90,13 @@ You can only do this once, from your local network.
 Then the setup asks how to configure DNS:
 
 - **Express** keeps the defaults: devices are named `NAME.home.arpa` and other lookups go to Quad9.
-- **Custom** lets you pick the local domain and the DNS provider (Quad9, Google, Cloudflare, AdGuard or your own servers), then review before saving. **Test speed** times a few real lookups to each provider from the Pi: 5 per address, half of them never-visited names, all in about a second. It runs at most once every 15 seconds, and it's a small sample, so a few tens of milliseconds between providers means nothing.
+- **Custom** lets you pick the local domain and the DNS provider (Quad9, Google, Cloudflare, AdGuard or up to 4 servers of your own), then review before saving. **Test speed** times a few real lookups to each provider from the Pi, your own servers included when **Custom** is selected: 5 per address, half of them never-visited names, all in about a second. The same servers are measured at most once every 15 seconds, and it's a small sample, so a few tens of milliseconds between providers means nothing.
 
-The last step shows the address to give your router. **Skip setup**, at the bottom of each step, keeps the current settings. If you sign out before finishing, the setup picks up where it left off at your next sign-in. Everything can be changed later in **Settings**.
+The last step shows the address to give your router. **Add my first device** finishes setup and opens the Devices page with the Pi itself filled in (named `dns-home`, with its address), so it answers as `dns-home.home.arpa`. Nothing is saved until you press **Add device**, and you can change both fields to add another device instead. **Skip for now** finishes setup without filling anything in.
+
+**Skip setup**, at the bottom of each step before the last, keeps the current settings. If you sign out before finishing, the setup picks up where it left off at your next sign-in. Once it's done, `/setup` just says so and links to Settings. Everything can be changed later in **Settings**.
+
+The setup works from the keyboard alone: each step starts with its main button or field focused, so **Enter** continues; **Tab** moves to the next control; and the **up and down arrows** pick a DNS provider.
 
 ### 2. Add your devices
 
@@ -146,7 +155,7 @@ dig @192.168.1.2 nas.home.arpa
 
 Every name that isn't one of your devices is forwarded to the upstream servers on the Settings page. New installs use Quad9 (`9.9.9.9, 149.112.112.112`).
 
-**Use two addresses of one provider.** dns-home asks the first server, and also asks the second when the first is slow or fails. The first good answer wins. If the two providers follow different rules, a site can be blocked or allowed depending on which one happened to answer.
+**Use two addresses of one provider.** A list holds at most 4 servers (a longer list saved by an older version keeps working, but Settings won't save it until you shorten it). dns-home asks the first server, and also asks the second when the first is slow or fails. The first good answer wins. If the two providers follow different rules, a site can be blocked or allowed depending on which one happened to answer.
 
 - **Quad9** (`9.9.9.9, 149.112.112.112`) blocks sites known to spread malware or phishing.
 - **Google** (`8.8.8.8, 8.8.4.4`) and **Cloudflare** (`1.1.1.1, 1.0.0.1`) answer everything, unfiltered.
@@ -309,6 +318,8 @@ For port 53, see step 2 of [Using a PC instead of a Pi](#using-a-pc-instead-of-a
 **`opening state: ... permission denied`**: you ran `dns-home` by hand, so it used the service's state directory `/var/lib/dns-home`, which only the `dns-home` user can read. Pass `--state-dir ./tmp`, as shown in [Running locally](#running-locally).
 
 **The browser can't reach the setup page.** Check that the service is running (above), that the firewall allows 8443/tcp (step 4 of [Using a PC instead of a Pi](#using-a-pc-instead-of-a-pi)), and that you're on the same network. `/setup` only answers private IPs.
+
+**The setup link or router address is a `172.x` address.** That's a Docker bridge, which only the machine itself can reach. Versions before the **Update now** button took the first network interface they found, and Docker's bridges are often listed before the real network card. Newer versions use the address on the network your router is on. With an older version, use the machine's LAN address instead (`ip -4 addr` lists them; it's usually `192.168.x.x`), both in the browser and in the router.
 
 **Local names work with `dig @<pi-ip>` but not without it.** That device still uses the old DNS server. Check which server it asks:
 
