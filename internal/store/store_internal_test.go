@@ -645,7 +645,7 @@ func TestOpen(t *testing.T) {
 		{
 			name:          "first_start_uses_defaults",
 			wantDomain:    "home.arpa",
-			wantUpstreams: []string{"1.1.1.1:53", "8.8.8.8:53"},
+			wantUpstreams: []string{"9.9.9.9:53", "149.112.112.112:53"},
 		},
 		{
 			name:          "saved_settings_are_kept",
@@ -657,7 +657,7 @@ func TestOpen(t *testing.T) {
 			name:          "missing_settings_get_defaults",
 			file:          `{"devices":[]}`,
 			wantDomain:    "home.arpa",
-			wantUpstreams: []string{"1.1.1.1:53", "8.8.8.8:53"},
+			wantUpstreams: []string{"9.9.9.9:53", "149.112.112.112:53"},
 		},
 	}
 
@@ -675,6 +675,52 @@ func TestOpen(t *testing.T) {
 			assert.Equal(t, test.wantUpstreams, state.Upstreams)
 		})
 	}
+}
+
+func TestSetupPendingSurvivesRestart(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"admin":{"password_hash":"x"}}`), 0o600))
+	assert.False(t, testStore(t, dir).Snapshot().SetupPending, "an older state file reads as finished")
+
+	setPending := func(pending bool) {
+		require.NoError(t, testStore(t, dir).Update(func(state *State) error {
+			state.SetupPending = pending
+			return nil
+		}))
+	}
+
+	setPending(true)
+	assert.True(t, testStore(t, dir).Snapshot().SetupPending)
+
+	setPending(false)
+	assert.False(t, testStore(t, dir).Snapshot().SetupPending)
+
+	saved, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.NotContains(t, string(saved), "setup_pending", "finished is the absent field")
+}
+
+func TestUpstreamPresets(t *testing.T) {
+	t.Parallel()
+
+	presets := UpstreamPresets()
+
+	ids := make([]string, 0, len(presets))
+	for _, preset := range presets {
+		ids = append(ids, preset.ID)
+
+		normalized, err := NormalizeUpstreams(strings.Join(preset.Upstreams, " "))
+		require.NoError(t, err)
+		assert.Equal(t, normalized, preset.Upstreams, "%s is stored as NormalizeUpstreams would", preset.ID)
+		assert.Len(t, preset.Upstreams, 2, "%s: two addresses of one provider", preset.ID)
+		assert.NotEmpty(t, preset.Name)
+	}
+
+	assert.Equal(t, []string{"quad9", "google", "cloudflare", "adguard"}, ids, "default first")
+	assert.Equal(t, presets[0].Upstreams, DefaultUpstreams())
 }
 
 func TestOpenRejects(t *testing.T) {

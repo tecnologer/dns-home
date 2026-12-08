@@ -17,7 +17,7 @@ import (
 
 const (
 	DefaultStateDir = "/var/lib/dns-home"
-	defaultDomain   = "home.arpa"
+	DefaultDomain   = "home.arpa"
 	macLen          = 6
 	dnsPort         = 53
 	maxNameLen      = 200      // leaves room for the domain within DNS's 253-character limit
@@ -181,6 +181,9 @@ type State struct {
 	Upstreams []string `json:"upstreams"`
 	Devices   []Device `json:"devices"`
 	Admin     *Admin   `json:"admin,omitempty"`
+	// SetupPending is whether the first-run wizard still runs after the admin was created.
+	// Older state files lack it, which reads as finished.
+	SetupPending bool `json:"setup_pending,omitempty"`
 }
 
 func (st State) clone() State {
@@ -260,11 +263,11 @@ func Open(path string) (*Store, error) {
 	}
 
 	if store.st.Domain == "" {
-		store.st.Domain = defaultDomain
+		store.st.Domain = DefaultDomain
 	}
 
 	if len(store.st.Upstreams) == 0 {
-		store.st.Upstreams = []string{"1.1.1.1:53", "8.8.8.8:53"}
+		store.st.Upstreams = DefaultUpstreams()
 	}
 
 	return store, nil
@@ -486,6 +489,33 @@ func NormalizeDomain(raw string) (string, error) {
 	}
 
 	return domain, nil
+}
+
+// UpstreamPreset is a DNS provider offered by name: two addresses of one provider, so
+// every answer follows one filtering policy.
+type UpstreamPreset struct {
+	ID        string   // "quad9"
+	Name      string   // "Quad9"
+	Upstreams []string // as NormalizeUpstreams returns them
+	Blocks    string   // what it filters out; "" means nothing
+}
+
+// UpstreamPresets returns the known providers, the default first.
+func UpstreamPresets() []UpstreamPreset {
+	return []UpstreamPreset{
+		{ID: "quad9", Name: "Quad9", Upstreams: []string{"9.9.9.9:53", "149.112.112.112:53"}, Blocks: "malicious sites"},
+		{ID: "google", Name: "Google", Upstreams: []string{"8.8.8.8:53", "8.8.4.4:53"}},
+		{ID: "cloudflare", Name: "Cloudflare", Upstreams: []string{"1.1.1.1:53", "1.0.0.1:53"}},
+		{
+			ID: "adguard", Name: "AdGuard", Upstreams: []string{"94.140.14.14:53", "94.140.15.15:53"},
+			Blocks: "ads, trackers and malicious sites",
+		},
+	}
+}
+
+// DefaultUpstreams is the default preset's list, for new installs.
+func DefaultUpstreams() []string {
+	return UpstreamPresets()[0].Upstreams
 }
 
 // NormalizeUpstreams parses a comma/space separated list of IP[:port] upstream servers.
