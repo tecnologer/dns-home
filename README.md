@@ -221,7 +221,7 @@ dns-home update --check   # see if a new version exists
 sudo dns-home update      # install it
 ```
 
-The update is only installed if its signature checks out. The service then restarts. If the new version fails to start, the previous one is restored automatically. The **Settings** page also shows when an update is available.
+The update is only installed if its signature checks out. The service then restarts. If the new version fails to start, the previous one is restored automatically. The **Settings** page also shows when an update is available, with an **Update now** button that does the same thing. After the restart you'll need to sign in again. Installs from before this button existed get it by running `sudo dns-home install` again.
 
 ## Uninstall
 

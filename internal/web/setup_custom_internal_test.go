@@ -115,7 +115,7 @@ func TestWebSetupCustomRejects(t *testing.T) {
 			path:      "/setup/review",
 			form:      url.Values{"domain": {"bad!"}, "provider": {"quad9"}},
 			wantError: "Invalid domain label",
-			wantKept:  "Change",
+			wantKept:  `aria-label="Change local domain"`,
 		},
 	}
 
@@ -226,6 +226,18 @@ func TestWebSetupReviewWarnsAboutDomain(t *testing.T) {
 	_, body := web.get("/setup/review?domain=local&provider=quad9")
 	assert.Contains(t, body, "Heads up: .local is used by Apple devices")
 	assert.Contains(t, body, `href="/setup/domain?domain=local&amp;provider=quad9&amp;return=review"`)
+}
+
+func TestWebSetupFooter(t *testing.T) {
+	t.Parallel()
+
+	web := startWeb(t)
+	web.createAdmin()
+
+	for _, path := range []string{"/setup/domain", "/setup/upstreams?domain=lan", "/setup/review?domain=lan&provider=quad9"} {
+		_, body := web.get(path)
+		assert.Regexp(t, `<p class="setup-footer"><a href="[^"]+">Back</a>\s*<a href="/setup/skip">Skip setup</a></p>`, body, path)
+	}
 }
 
 func TestWebSetupUpstreamLabels(t *testing.T) {

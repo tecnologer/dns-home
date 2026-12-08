@@ -87,6 +87,8 @@ textarea { resize: vertical; }
 .alert { padding: 10px 14px; border-radius: 10px; border: 1px solid; }
 .alert.error { background: var(--danger-soft); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 30%, transparent); }
 .alert.ok { background: var(--ok-soft); color: var(--ok); border-color: color-mix(in srgb, var(--ok) 30%, transparent); }
+/* Update notice: the text and its button share one row, and wrap on narrow screens. */
+.alert.update { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
 .alert.warn { background: var(--warn-soft); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 30%, transparent); }
 
 /* Cards */
@@ -257,6 +259,7 @@ table.stats th, table.stats td { padding: 6px 8px 6px 0; border-bottom: 1px soli
 .progress small { color: var(--muted); font-weight: 400; }
 .narrow fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .option { display: block; padding: 12px 14px; margin-bottom: 8px; border: 1px solid var(--line-strong); border-radius: 10px; font-weight: 400; }
+.option:has(input[type=radio]:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .option:has(input[type=radio]:checked) { border-color: var(--accent); background: var(--accent-soft); }
 .option h2 { margin-top: 0; }
 .option .option-name { font-weight: 550; margin-left: 4px; }
@@ -264,9 +267,13 @@ table.stats th, table.stats td { padding: 6px 8px 6px 0; border-bottom: 1px soli
 .option .pill { margin-left: 6px; }
 .speed-test { margin-top: 16px; }
 .speed-test small { display: block; margin-top: 4px; color: var(--muted); }
-.nav-links, .skip { margin: 12px 0 0; font-size: .87rem; }
-.skip { text-align: right; }
+/* Setup footer: Back on the left, Skip setup on the right, on one row. */
+.setup-footer { display: flex; gap: 12px; margin: 16px 0 0; font-size: .87rem; }
+.setup-footer a:last-child { margin-left: auto; }
 dl.review { display: grid; grid-template-columns: auto 1fr; gap: 10px 14px; margin: 0 0 16px; }
 dl.review dt { color: var(--muted); }
 dl.review dd { margin: 0; }
 dl.review small { display: block; color: var(--muted); }
+dl.review .review-value { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+dl.review .edit { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 7px; color: var(--muted); }
+dl.review .edit:hover, dl.review .edit:focus-visible { background: var(--sunken); color: var(--fg); }

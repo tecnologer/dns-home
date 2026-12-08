@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -27,6 +28,9 @@ const (
 	resultSkipped  = "skipped"
 	focusPassword  = "password"
 	focusCode      = "code"
+	// prefillServer asks Devices to open the add form with this server filled in.
+	prefillServer    = "server"
+	serverDeviceName = "dns-home"
 )
 
 var errAlreadySetUp = errors.New("already configured")
@@ -42,13 +46,7 @@ func localClient(req *http.Request) bool {
 
 func (web *Web) setupGet(writer http.ResponseWriter, req *http.Request) {
 	if web.store.HasAdmin() {
-		if web.signedIn(req) && web.store.Snapshot().SetupPending {
-			http.Redirect(writer, req, "/setup/mode", http.StatusSeeOther)
-			return
-		}
-
-		http.NotFound(writer, req)
-
+		web.setupDone(writer, req)
 		return
 	}
 
@@ -216,6 +214,20 @@ func (web *Web) setupModeGet(writer http.ResponseWriter, req *http.Request) {
 	})
 }
 
+// setupDone answers /setup once the admin exists: back to the wizard if it's still running,
+// otherwise a page that says setup is over and where to go instead.
+func (web *Web) setupDone(writer http.ResponseWriter, req *http.Request) {
+	signedIn := web.signedIn(req)
+	if signedIn && web.store.Snapshot().SetupPending {
+		http.Redirect(writer, req, "/setup/mode", http.StatusSeeOther)
+		return
+	}
+
+	web.render(writer, http.StatusOK, "setup-done.html", map[string]any{
+		"Title": "Setup", "Nav": signedIn, "SignedIn": signedIn,
+	})
+}
+
 func (web *Web) setupSkipGet(writer http.ResponseWriter, _ *http.Request) {
 	state := web.store.Snapshot()
 
@@ -246,7 +258,23 @@ func (web *Web) setupFinish(writer http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	http.Redirect(writer, req, "/?setup="+result, http.StatusSeeOther)
+	next := "/?setup=" + result
+	if result == resultComplete && req.PostFormValue("prefill") == prefillServer {
+		next += "&prefill=" + prefillServer
+	}
+
+	http.Redirect(writer, req, next, http.StatusSeeOther)
+}
+
+// serverDevice is this server as a device, to prefill the first one: the add form is open
+// with it, and nothing is saved until the user presses Add. ok is false without a LAN address.
+func (web *Web) serverDevice(ctx context.Context) (deviceInput, bool) {
+	addr, found := routerAddr(web.lanIP(ctx))
+	if !found {
+		return deviceInput{}, false
+	}
+
+	return deviceInput{Name: serverDeviceName, Target: addr.String()}, true
 }
 
 func (web *Web) setupExpress(writer http.ResponseWriter, req *http.Request) {
@@ -277,15 +305,15 @@ func (web *Web) setupDeviceGet(writer http.ResponseWriter, req *http.Request) {
 		"Title": "Setup · First device", "Msg": msg, "Domain": state.Domain, "HasDevices": len(state.Devices) > 0,
 		"Steps": setupSteps(phaseDevice, note),
 	}
-	if addr, found := routerAddr(req.Host); found {
-		data["PiAddr"] = addr.String()
+	if server, found := web.serverDevice(req.Context()); found {
+		data["PiAddr"], data["ServerName"] = server.Target, server.Name
 	}
 
 	web.render(writer, http.StatusOK, "setup-device.html", data)
 }
 
-// routerAddr returns the address the browser reached dns-home on, from the request's Host,
-// when it's one to give a router: a private IPv4 address. Names, loopback and IPv6 aren't.
+// routerAddr returns host (an address, with or without a port) when it's one to give a
+// router: a private IPv4 address. Names, loopback and IPv6 aren't.
 func routerAddr(host string) (netip.Addr, bool) {
 	if name, _, err := net.SplitHostPort(host); err == nil {
 		host = name

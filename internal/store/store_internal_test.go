@@ -508,6 +508,16 @@ func TestNormalizeUpstreams(t *testing.T) {
 			wantErr: "at least one upstream server is required",
 		},
 		{
+			name:  "four_is_the_most",
+			input: "1.1.1.1 1.0.0.1 8.8.8.8 8.8.4.4",
+			want:  []string{"1.1.1.1:53", "1.0.0.1:53", "8.8.8.8:53", "8.8.4.4:53"},
+		},
+		{
+			name:    "too_many",
+			input:   "1.1.1.1 1.0.0.1 8.8.8.8 8.8.4.4 9.9.9.9",
+			wantErr: "use at most 4 upstream servers, got 5",
+		},
+		{
 			name:    "hostname",
 			input:   "dns.google",
 			wantErr: `upstream "dns.google" must be an IP address with optional :port`,

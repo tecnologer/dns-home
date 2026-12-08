@@ -3,6 +3,7 @@ package web
 import (
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -52,7 +53,7 @@ func TestWebSettingsDNSHealth(t *testing.T) {
 		},
 	}
 
-	web := startWebWith(t, false, func() resolver.Stats { return stats })
+	web := startWebWith(t, false, func() resolver.Stats { return stats }, "")
 	web.setupAdmin()
 
 	_, body := web.get("/settings")
@@ -64,7 +65,7 @@ func TestWebSettingsDNSHealth(t *testing.T) {
 		"<td>192.0.2.7:5353</td><td>—</td><td>0</td><td>0</td><td></td>",
 		"<dt>External lookups</dt><dd>200</dd>",
 		"<dt>Over 1 second</dt><dd>2</dd>",
-		"<dt>Answered from the Pi</dt><dd>25%</dd>",
+		"<dt>Answered from cache</dt><dd>25%</dd>",
 		"<dt>Asked a second server</dt><dd>3%</dd>",
 	} {
 		assert.Contains(t, body, want)
@@ -331,6 +332,75 @@ func TestWebSettingsShowsUpdate(t *testing.T) {
 			assert.Equal(t, !test.wantNotice, strings.Contains(body, "Up to date"))
 		})
 	}
+}
+
+func TestWebSettingsUpdateButton(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		installed  bool
+		latest     string
+		wantButton bool
+	}{
+		{
+			name:       "installed_with_newer_release",
+			installed:  true,
+			latest:     "v9.0.0",
+			wantButton: true,
+		},
+		{
+			name:      "installed_and_up_to_date",
+			installed: true,
+			latest:    "garbage",
+		},
+		{
+			name:   "not_installed",
+			latest: "v9.0.0",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			trigger := ""
+			if test.installed {
+				trigger = filepath.Join(t.TempDir(), "update-requested")
+			}
+
+			web := startWebWith(t, false, nil, trigger)
+			web.setupAdmin()
+			web.ui.latest.Store(test.latest)
+
+			_, body := web.get("/settings")
+			assert.Equal(t, test.wantButton, strings.Contains(body, `action="/settings/update"`))
+			assert.Equal(t, test.latest == "v9.0.0" && !test.installed, strings.Contains(body, "sudo dns-home update"))
+		})
+	}
+}
+
+func TestWebSettingsUpdateStarts(t *testing.T) {
+	t.Parallel()
+
+	trigger := filepath.Join(t.TempDir(), "update-requested")
+	web := startWebWith(t, false, nil, trigger)
+	web.setupAdmin()
+
+	resp, body := web.post("/settings/update", nil)
+	assert.Equal(t, "/settings", resp.Request.URL.Path)
+	assert.Contains(t, body, "Update started.")
+	assert.FileExists(t, trigger)
+}
+
+func TestWebSettingsUpdateNotInstalled(t *testing.T) {
+	t.Parallel()
+
+	web := startWeb(t)
+	web.setupAdmin()
+
+	resp, _ := web.post("/settings/update", nil)
+	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 }
 
 func TestWebPasswordChange(t *testing.T) {

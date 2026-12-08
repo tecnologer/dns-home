@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/tecnologer/dns-home/internal/arp"
 	"github.com/tecnologer/dns-home/internal/auth"
+	"github.com/tecnologer/dns-home/internal/cert"
 	"github.com/tecnologer/dns-home/internal/resolver"
 	"github.com/tecnologer/dns-home/internal/store"
 	"github.com/tecnologer/dns-home/internal/update"
@@ -42,6 +44,7 @@ const (
 	genericLoginError = "Invalid password or authenticator code."
 	totpIssuer        = "dns-home"
 	titleSignIn       = "Sign in"
+	triggerPerm       = 0o600
 )
 
 // errBadLogin is shown to the user as genericLoginError, whichever credential was wrong.
@@ -63,26 +66,34 @@ type Web struct {
 	// measure times lookups to DNS providers for Test speed; speed limits how often it runs.
 	measure func(ctx context.Context, addrs []string) map[string][]time.Duration
 	speed   speedTest
+	// lanIP is this machine's address on the router's network (cert.LANIP).
+	lanIP func(ctx context.Context) string
+	// updateTrigger is the file that starts `dns-home update` when created; "" means it can't.
+	updateTrigger string
 }
 
 // New returns the web UI. version is shown on the settings page; iconDir holds uploaded device
 // icons; tlsProxy is whether the TLS proxy runs, so HTTPS links need no port; dnsStats feeds
-// the DNS health card, which is hidden when it's nil.
+// the DNS health card, which is hidden when it's nil; creating updateTrigger starts an update
+// (see service.UpdateTrigger), and "" hides the Update button.
 func New(
-	db *store.Store, neigh *arp.NeighbourTable, version, iconDir string, tlsProxy bool, dnsStats func() resolver.Stats,
+	states *store.Store, neigh *arp.NeighbourTable, version, iconDir string, tlsProxy bool, dnsStats func() resolver.Stats,
+	updateTrigger string,
 ) *Web {
 	return &Web{
-		dnsStats: dnsStats,
-		measure:  resolver.Measure,
-		store:    db,
-		version:  version,
-		iconDir:  iconDir,
-		tlsProxy: tlsProxy,
-		arp:      neigh,
-		hash:     &auth.Hasher{},
-		sess:     auth.NewSessions(),
-		lim:      auth.NewLimiter(),
-		tmpl:     template.Must(template.ParseFS(assets, "templates/*.html")),
+		updateTrigger: updateTrigger,
+		lanIP:         cert.LANIP,
+		dnsStats:      dnsStats,
+		measure:       resolver.Measure,
+		store:         states,
+		version:       version,
+		iconDir:       iconDir,
+		tlsProxy:      tlsProxy,
+		arp:           neigh,
+		hash:          &auth.Hasher{},
+		sess:          auth.NewSessions(),
+		lim:           auth.NewLimiter(),
+		tmpl:          template.Must(template.ParseFS(assets, "templates/*.html")),
 	}
 }
 
@@ -117,6 +128,7 @@ func (web *Web) Handler() http.Handler {
 	mux.HandleFunc("GET /settings", web.auth(web.settingsGet))
 	mux.HandleFunc("POST /settings", web.auth(web.settingsPost))
 	mux.HandleFunc("POST /settings/password", web.auth(web.passwordPost))
+	mux.HandleFunc("POST /settings/update", web.auth(web.updatePost))
 
 	return secureHeaders(http.NewCrossOriginProtection().Handler(mux))
 }
@@ -387,8 +399,15 @@ type deviceInput struct {
 }
 
 func (web *Web) devicesGet(writer http.ResponseWriter, req *http.Request) {
-	msg := setupMessage(req.URL.Query().Get("setup"), len(web.store.Snapshot().Devices) > 0)
-	web.renderDevices(req.Context(), writer, http.StatusOK, "", msg, deviceInput{})
+	hasDevices := len(web.store.Snapshot().Devices) > 0
+	msg := setupMessage(req.URL.Query().Get("setup"), hasDevices)
+
+	var prefill deviceInput
+	if !hasDevices && req.URL.Query().Get("prefill") == prefillServer {
+		prefill, _ = web.serverDevice(req.Context())
+	}
+
+	web.renderDevices(req.Context(), writer, http.StatusOK, "", msg, prefill)
 }
 
 func (web *Web) renderDevices(
@@ -743,6 +762,8 @@ func (web *Web) renderSettings(writer http.ResponseWriter, status int, errMsg, s
 		warnings = dnsWarnings(state.Domain, state.Upstreams)
 	case "password":
 		msg = "Password changed. Other sessions were signed out."
+	case "update":
+		msg = "Update started. dns-home restarts in about a minute, and then you'll need to sign in again."
 	}
 
 	var card *health
@@ -753,8 +774,25 @@ func (web *Web) renderSettings(writer http.ResponseWriter, status int, errMsg, s
 	web.render(writer, status, "settings.html", map[string]any{
 		"Title": "Settings", "Nav": true, "Error": errMsg, "Msg": msg, "Warnings": warnings,
 		"Domain": state.Domain, "Upstreams": strings.Join(state.Upstreams, ", "),
-		"Version": web.version, "Latest": latest, "Health": card,
+		"Version": web.version, "Latest": latest, "Health": card, "CanUpdate": web.updateTrigger != "",
 	})
+}
+
+// updatePost asks systemd to run `dns-home update`, which checks the release's signature and
+// rolls back if the new version doesn't start.
+func (web *Web) updatePost(writer http.ResponseWriter, req *http.Request) {
+	if web.updateTrigger == "" {
+		http.NotFound(writer, req)
+		return
+	}
+
+	err := os.WriteFile(web.updateTrigger, nil, triggerPerm)
+	if err != nil {
+		web.renderSettings(writer, http.StatusInternalServerError, fmt.Sprintf("starting the update: %v", err), "")
+		return
+	}
+
+	http.Redirect(writer, req, "/settings?saved=update", http.StatusSeeOther)
 }
 
 func (web *Web) settingsPost(writer http.ResponseWriter, req *http.Request) {

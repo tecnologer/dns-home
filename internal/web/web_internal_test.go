@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"image/color"
 	"image/png"
@@ -112,16 +113,6 @@ func TestWebSetupRejects(t *testing.T) {
 			assert.Contains(t, body, "Step 1 of 4: Account")
 		})
 	}
-}
-
-func TestWebSetupOnlyOnce(t *testing.T) {
-	t.Parallel()
-
-	web := startWeb(t)
-	web.setupAdmin()
-
-	resp, _ := web.get("/setup")
-	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 }
 
 func TestWebDevicesRejects(t *testing.T) {
@@ -379,7 +370,7 @@ func TestAppRowURL(t *testing.T) {
 func TestWebDevicesTLSProxy(t *testing.T) {
 	t.Parallel()
 
-	web := startWebWith(t, true, nil)
+	web := startWebWith(t, true, nil, "")
 	web.setupAdmin()
 
 	resp, body := web.post("/devices", url.Values{
@@ -674,20 +665,21 @@ func TestWebLoginLockout(t *testing.T) {
 func startWeb(t *testing.T) *webClient {
 	t.Helper()
 
-	return startWebWith(t, false, nil)
+	return startWebWith(t, false, nil, "")
 }
 
-// startWebWith starts the web UI, telling it whether the TLS proxy is on and where DNS
-// stats come from (nil: nowhere).
-func startWebWith(t *testing.T, tlsProxy bool, dnsStats func() resolver.Stats) *webClient {
+// startWebWith starts the web UI, telling it whether the TLS proxy is on, where DNS stats
+// come from (nil: nowhere) and which file asks for an update ("": updates can't be started).
+func startWebWith(t *testing.T, tlsProxy bool, dnsStats func() resolver.Stats, updateTrigger string) *webClient {
 	t.Helper()
 
 	db, err := store.Open(filepath.Join(t.TempDir(), "state.json"))
 	require.NoError(t, err)
 
-	web := New(db, arp.New(os.DevNull), "dev", t.TempDir(), tlsProxy, dnsStats)
+	web := New(db, arp.New(os.DevNull), "dev", t.TempDir(), tlsProxy, dnsStats, updateTrigger)
 	measured := &fakeMeasure{}
 	web.measure = measured.measure
+	web.lanIP = func(context.Context) string { return "localhost" } // no LAN: tests don't read the host's network
 	srv := httptest.NewTLSServer(web.Handler())
 	t.Cleanup(srv.Close)
 

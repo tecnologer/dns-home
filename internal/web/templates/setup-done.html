@@ -1,0 +1,12 @@
+{{template "top" .}}
+<section class="card narrow">
+  <h1>Setup is complete</h1>
+  {{if .SignedIn}}
+  <p class="hint">dns-home is already set up. Change the domain, DNS provider or password in Settings.</p>
+  <div class="form-actions"><a href="/">Back to devices</a> <a class="btn primary" href="/settings">Go to settings</a></div>
+  {{else}}
+  <p class="hint">dns-home is already set up. Sign in to manage it.</p>
+  <div class="form-actions"><a class="btn primary" href="/login">Sign in</a></div>
+  {{end}}
+</section>
+{{template "bottom"}}

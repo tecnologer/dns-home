@@ -518,6 +518,10 @@ func DefaultUpstreams() []string {
 	return UpstreamPresets()[0].Upstreams
 }
 
+// MaxUpstreams is the most upstream servers a list may have: each one is asked in turn when
+// the one before is slow, so more only adds lookups.
+const MaxUpstreams = 4
+
 // NormalizeUpstreams parses a comma/space separated list of IP[:port] upstream servers.
 func NormalizeUpstreams(raw string) ([]string, error) {
 	var out []string
@@ -538,6 +542,10 @@ func NormalizeUpstreams(raw string) ([]string, error) {
 
 	if len(out) == 0 {
 		return nil, errors.New("at least one upstream server is required")
+	}
+
+	if len(out) > MaxUpstreams {
+		return nil, fmt.Errorf("use at most %d upstream servers, got %d", MaxUpstreams, len(out))
 	}
 
 	return out, nil

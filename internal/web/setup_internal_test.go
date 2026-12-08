@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -198,9 +199,50 @@ func TestWebWizardGuards(t *testing.T) {
 
 		web.post("/logout", nil)
 
-		resp, _ = web.get("/setup")
-		assert.Equal(t, http.StatusNotFound, resp.StatusCode, "nobody signed in")
+		resp, body := web.get("/setup")
+		assert.Equal(t, http.StatusOK, resp.StatusCode, "nobody signed in")
+		assert.Contains(t, body, "Setup is complete")
 	})
+}
+
+func TestWebSetupAlreadyDone(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		signedIn bool
+		want     []string
+		wantNone []string
+	}{
+		{
+			name:     "signed_in",
+			signedIn: true,
+			want:     []string{"Setup is complete", `href="/settings"`, `href="/"`},
+			wantNone: []string{`href="/login"`},
+		},
+		{
+			name:     "signed_out",
+			want:     []string{"Setup is complete", `href="/login"`},
+			wantNone: []string{`href="/settings"`},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			web := startWeb(t)
+			web.setupAdmin()
+
+			if !test.signedIn {
+				web.post("/logout", nil)
+			}
+
+			resp, body := web.get("/setup")
+			require.Equal(t, http.StatusOK, resp.StatusCode)
+			assertBody(t, body, test.want, append(test.wantNone, `name="password"`, web.secret))
+		})
+	}
 }
 
 func TestWebWizardPublicAddress(t *testing.T) {
@@ -311,6 +353,7 @@ func TestWebSetupDevice(t *testing.T) {
 
 			assert.Equal(t, strings.Count(body, `action="/setup/finish"`), strings.Count(body, `name="result" value="complete"`),
 				"every way out of this page completes setup")
+			assert.NotContains(t, body, `href="/setup/skip"`, "Skip for now already ends setup")
 			assert.Contains(t, body, "the one in the setup link that install printed", "127.0.0.1 is never offered for the router")
 		})
 	}
@@ -321,15 +364,76 @@ func TestWebSetupDeviceShowsPiAddress(t *testing.T) {
 
 	web := startWeb(t)
 	web.createAdmin()
+	web.ui.lanIP = func(context.Context) string { return "192.168.0.84" }
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/setup/device", nil)
-	req.Host = "192.168.1.2:8443"
-	req.RemoteAddr = "192.168.1.50:4000"
+	req.Host = "172.18.0.1:8443" // a Docker bridge: private, but the router can't reach it
+	req.RemoteAddr = "172.18.0.1:4000"
 	req.AddCookie(web.sessionCookie())
 
 	rec := httptest.NewRecorder()
 	web.ui.Handler().ServeHTTP(rec, req)
-	assert.Contains(t, rec.Body.String(), "<code>192.168.1.2</code>")
+	assert.Contains(t, rec.Body.String(), "<code>192.168.0.84</code>", "the address on the router's network")
+	assert.NotContains(t, rec.Body.String(), "172.18.0.1")
+}
+
+func TestWebSetupFirstDevicePrefill(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		lanIP      string
+		form       url.Values
+		wantName   string
+		wantTarget string
+	}{
+		{
+			name:       "add_my_first_device",
+			lanIP:      "192.168.0.84",
+			form:       url.Values{"result": {"complete"}, "prefill": {"server"}},
+			wantName:   "dns-home",
+			wantTarget: "192.168.0.84",
+		},
+		{
+			name:  "skip_for_now",
+			lanIP: "192.168.0.84",
+			form:  url.Values{"result": {"complete"}},
+		},
+		{
+			name:  "no_lan_address",
+			lanIP: "localhost",
+			form:  url.Values{"result": {"complete"}, "prefill": {"server"}},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			web := startWeb(t)
+			web.ui.lanIP = func(context.Context) string { return test.lanIP }
+			web.createAdmin()
+
+			resp, body := web.post("/setup/finish", test.form)
+			assert.Equal(t, "/", resp.Request.URL.Path)
+			assert.Contains(t, body, `name="name" value="`+test.wantName+`"`)
+			assert.Contains(t, body, `name="target" value="`+test.wantTarget+`"`)
+			assert.Empty(t, web.ui.store.Snapshot().Devices, "prefilled, not saved")
+		})
+	}
+}
+
+func TestWebSetupDeviceOffersServer(t *testing.T) {
+	t.Parallel()
+
+	web := startWeb(t)
+	web.ui.lanIP = func(context.Context) string { return "192.168.0.84" }
+	web.createAdmin()
+
+	_, body := web.get("/setup/device")
+	assert.Contains(t, body, `name="prefill" value="server"`)
+	assert.Equal(t, 1, strings.Count(body, `name="prefill"`), "only Add my first device prefills")
+	assert.Contains(t, body, "dns-home.home.arpa")
 }
 
 func TestRouterAddr(t *testing.T) {

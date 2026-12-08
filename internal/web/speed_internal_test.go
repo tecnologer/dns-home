@@ -50,13 +50,13 @@ func TestWebSetupSpeedTest(t *testing.T) {
 			wantBody:  []string{`value="dns.google"`},
 		},
 		{
-			name: "custom_over_cap",
+			name: "custom_over_cap_says_why",
 			form: url.Values{"provider": {"custom"}, "custom_upstreams": {
 				"203.0.113.1, 203.0.113.2, 203.0.113.3, 203.0.113.4, 203.0.113.5",
 			}},
-			wantAddrs: 12,
-			wantSpeed: presetsSpeed + ",custom.40",
-			wantBody:  []string{"Only the first 4 custom addresses were tested."},
+			wantAddrs: 8,
+			wantSpeed: presetsSpeed,
+			wantBody:  []string{"Custom wasn't tested: use at most 4 upstream servers, got 5"},
 		},
 		{
 			name:      "selection_unchanged",
@@ -75,7 +75,7 @@ func TestWebSetupSpeedTest(t *testing.T) {
 			web.createAdmin()
 
 			body := web.testSpeed(test.form, test.wantAddrs, test.wantSpeed)
-			assertBody(t, body, append(test.wantBody, "Measured from this Pi just now"), []string{"alert error"})
+			assertBody(t, body, append(test.wantBody, "Measured from this server just now"), []string{"alert error"})
 		})
 	}
 }
@@ -104,6 +104,21 @@ func TestWebSetupSpeedTestRateLimit(t *testing.T) {
 
 	assert.Len(t, web.measured.all(), 1)
 	assert.Equal(t, first.Request.URL.Query(), second.Request.URL.Query(), "the same test, with its time")
+}
+
+func TestWebSetupSpeedTestNewCustomIsTested(t *testing.T) {
+	t.Parallel()
+
+	web := startWeb(t)
+	web.createAdmin()
+
+	web.post("/setup/upstreams/test", url.Values{"domain": {"lan"}, "provider": {"quad9"}})
+	resp, _ := web.post("/setup/upstreams/test", url.Values{
+		"domain": {"lan"}, "provider": {"custom"}, "custom_upstreams": {"203.0.113.1"},
+	})
+
+	assert.Len(t, web.measured.all(), 2, "a custom server the last test didn't cover is measured")
+	assert.Equal(t, presetsSpeed+",custom.40", resp.Request.URL.Query().Get("speed"))
 }
 
 func TestWebSetupSpeedTestGuards(t *testing.T) {
@@ -168,7 +183,7 @@ func TestWebSetupSpeedShown(t *testing.T) {
 			name:  "none_answered",
 			speed: "quad9.x,google.x,cloudflare.x,adguard.x",
 			at:    now,
-			want:  []string{"None of the providers answered from this Pi. Check that the Pi is connected to the internet, then try again."},
+			want:  []string{"None of the providers answered. Check that this server is connected to the internet, then try again."},
 		},
 		{
 			name:  "partial",
@@ -180,19 +195,19 @@ func TestWebSetupSpeedShown(t *testing.T) {
 			name:  "older",
 			speed: presetsSpeed,
 			at:    now.Add(-2 * time.Minute),
-			want:  []string{"Measured from this Pi 2 min ago"},
+			want:  []string{"Measured from this server 2 min ago"},
 		},
 		{
 			name:     "stale_hidden",
 			speed:    presetsSpeed,
 			at:       now.Add(-6 * time.Minute),
-			wantNone: []string{"Measured from this Pi", "Fastest"},
+			wantNone: []string{"Measured from this server", "Fastest"},
 		},
 		{
 			name:     "garbage_hidden",
 			speed:    "evil.1,quad9.-5,google.abc,<script>",
 			at:       now,
-			wantNone: []string{"Measured from this Pi", " ms</code>", "&lt;script"},
+			wantNone: []string{"Measured from this server", " ms</code>", "&lt;script"},
 		},
 	}
 
@@ -335,15 +350,17 @@ func TestSpeedTestRun(t *testing.T) {
 	}
 
 	start := time.Now()
-	first, firstAt := speed.run(t.Context(), start, measure)
-	again, againAt := speed.run(t.Context(), start.Add(speedEvery-time.Second), measure)
-	later, laterAt := speed.run(t.Context(), start.Add(speedEvery), measure)
+	first, firstAt := speed.run(t.Context(), start, "", measure)
+	again, againAt := speed.run(t.Context(), start.Add(speedEvery-time.Second), "", measure)
+	other, otherAt := speed.run(t.Context(), start.Add(speedEvery-time.Second), "203.0.113.1:53", measure)
+	later, laterAt := speed.run(t.Context(), otherAt.Add(speedEvery), "203.0.113.1:53", measure)
 
 	assert.Equal(t, "quad9.1", first)
 	assert.Equal(t, first, again, "within 15 s: the last test")
 	assert.Equal(t, firstAt, againAt)
-	assert.Equal(t, "quad9.2", later, "after 15 s: a new test")
-	assert.Equal(t, start.Add(speedEvery), laterAt)
+	assert.Equal(t, "quad9.2", other, "other servers: a new test")
+	assert.Equal(t, "quad9.3", later, "after 15 s: a new test")
+	assert.Equal(t, otherAt.Add(speedEvery), laterAt)
 }
 
 func TestSpeedAge(t *testing.T) {

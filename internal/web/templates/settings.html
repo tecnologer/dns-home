@@ -22,10 +22,10 @@
   <h2>DNS health</h2>
   <p class="hint">Lookups for names that aren't devices, since the last restart, {{.Age}}. Reload the page to update.</p>
   <dl class="stats">
-    <dt>External lookups</dt><dd>{{.External}}</dd>
-    <dt>Over 1 second</dt><dd>{{.Slow}}</dd>
-    <dt>Answered from the Pi</dt><dd>{{.FromPiShare}}</dd>
-    <dt>Asked a second server</dt><dd>{{.HedgedShare}}</dd>
+    <div><dt>External lookups</dt><dd>{{.External}}</dd></div>
+    <div><dt>Over 1 second</dt><dd>{{.Slow}}</dd></div>
+    <div><dt>Answered from cache</dt><dd>{{.FromPiShare}}</dd></div>
+    <div><dt>Asked a second server</dt><dd>{{.HedgedShare}}</dd></div>
   </dl>
   <table class="stats">
     <thead><tr><th>Server</th><th>Typical</th><th>Answered</th><th>Failed</th><th>Status</th></tr></thead>
@@ -60,6 +60,11 @@
 <section class="card">
   <h2>About</h2>
   <p>Running <code>{{.Version}}</code>.{{if not .Latest}} <span class="pill on">Up to date</span>{{end}}</p>
-  {{with .Latest}}<p class="alert ok">Version <code>{{.}}</code> is available. On the Pi, run <code>sudo dns-home update</code>.</p>{{end}}
+  {{if .Latest}}{{if .CanUpdate}}
+  <form method="post" action="/settings/update" class="alert ok update">
+    <span>Version <code>{{.Latest}}</code> is available.</span>
+    <button class="btn primary">Update now</button>
+  </form>
+  {{else}}<p class="alert ok">Version <code>{{.Latest}}</code> is available. On the server, run <code>sudo dns-home update</code>.</p>{{end}}{{end}}
 </section>
 {{template "bottom"}}

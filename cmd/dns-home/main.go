@@ -164,7 +164,9 @@ func serve(ctx context.Context, cmd *cli.Command) error {
 
 	dnsResolver := resolver.New(states, neigh, tlsProxyAddr != "")
 
-	ui := web.New(states, neigh, version, filepath.Join(dir, "icons"), tlsProxyAddr != "", dnsResolver.Stats)
+	ui := web.New(
+		states, neigh, version, filepath.Join(dir, "icons"), tlsProxyAddr != "", dnsResolver.Stats, service.UpdateTrigger(dir),
+	)
 	go ui.CheckUpdates(ctx)
 
 	srvs := newServers(cmd, dnsResolver, ui.Handler(), tlsCert)

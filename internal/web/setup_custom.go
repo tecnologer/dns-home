@@ -179,7 +179,8 @@ func (web *Web) setupSpeedTest(writer http.ResponseWriter, req *http.Request) {
 	choice := postedChoice(req)
 	ids, targets := speedTargets(choice)
 
-	encoded, measuredAt := web.speed.run(req.Context(), time.Now(), func(ctx context.Context) string {
+	key := strings.Join(targets[customID], " ")
+	encoded, measuredAt := web.speed.run(req.Context(), time.Now(), key, func(ctx context.Context) string {
 		var addrs []string
 		for _, id := range ids {
 			addrs = append(addrs, targets[id]...)
@@ -198,7 +199,7 @@ func (web *Web) setupSpeedTest(writer http.ResponseWriter, req *http.Request) {
 func (web *Web) renderUpstreams(writer http.ResponseWriter, status int, choice dnsChoice, query url.Values, errMsg string) {
 	results, measured := shownSpeed(query, time.Now())
 	if errMsg == "" && measured != "" && !anyAnswered(results) {
-		errMsg = "None of the providers answered from this Pi. Check that the Pi is connected to the internet, then try again."
+		errMsg = "None of the providers answered. Check that this server is connected to the internet, then try again."
 	}
 
 	options := providerOptions(choice)
@@ -206,13 +207,17 @@ func (web *Web) renderUpstreams(writer http.ResponseWriter, status int, choice d
 		options[index].Speed = speedOf(results, options[index].ID)
 	}
 
-	custom, _ := choice.upstreams()
+	// Custom marked but left out of the test: say why, since nothing else would.
+	customErr := ""
+	if _, err := choice.upstreams(); measured != "" && choice.Provider == customID && err != nil {
+		customErr = err.Error()
+	}
 
 	web.render(writer, status, "setup-upstreams.html", map[string]any{
 		"Title": "Setup · DNS provider", "Error": errMsg, "Steps": setupSteps(phaseDNS, ""), "Choice": choice, "Return": returnOf(query.Get("return")),
 		"Options": options, "CustomChecked": choice.Provider == customID, "CustomSpeed": speedOf(results, customID),
-		"CustomCapped": speedOf(results, customID) != nil && len(custom) > maxCustomTested,
-		"Measured":     measured, "Back": "/setup/domain?" + choice.query(""),
+		"CustomError": customErr,
+		"Measured":    measured, "Back": "/setup/domain?" + choice.query(""),
 	})
 }
 

@@ -35,7 +35,8 @@
 
 {{define "setup-steps"}}<ol class="progress" aria-label="Setup progress">{{range .}}<li{{if .Current}} aria-current="step"{{end}}{{if .Done}} class="done"{{end}}>{{.Name}}{{with .Note}} <small>{{.}}</small>{{end}}{{if .Done}}<span class="sr"> (done)</span>{{end}}</li>{{end}}</ol>{{end}}
 
-{{define "setup-skip-link"}}<p class="skip"><a href="/setup/skip">Skip setup</a></p>{{end}}
+{{define "setup-skip-link"}}<p class="setup-footer"><a href="/setup/skip">Skip setup</a></p>{{end}}
+{{define "setup-footer"}}<p class="setup-footer"><a href="{{.}}">Back</a> <a href="/setup/skip">Skip setup</a></p>{{end}}
 
 {{define "avatar"}}{{if eq .IconKind "upload"}}<img class="avatar" src="/icons/{{.SavedIcon}}" alt="" width="48" height="48">{{else if eq .IconKind "builtin"}}<span class="avatar"><svg class="i"><use href="/static/icons.svg#{{.SavedIcon}}"/></svg></span>{{else}}<span class="avatar hue-{{.Hue}}">{{.Initial}}</span>{{end}}{{end}}
 

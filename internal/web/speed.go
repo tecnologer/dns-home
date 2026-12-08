@@ -15,41 +15,43 @@ import (
 )
 
 const (
-	speedEvery      = 15 * time.Second // at most one real test this often, for everyone
-	speedShownFor   = 5 * time.Minute  // results older than this aren't shown
-	speedJustNow    = 10 * time.Second
-	maxCustomTested = 4
-	maxSpeedMillis  = 9999
-	noResponse      = "x"
-	partialMark     = "~"
-	halves          = 2
+	speedEvery     = 15 * time.Second // at most one real test this often, for everyone
+	speedShownFor  = 5 * time.Minute  // results older than this aren't shown
+	speedJustNow   = 10 * time.Second
+	maxSpeedMillis = 9999
+	noResponse     = "x"
+	partialMark    = "~"
+	halves         = 2
 )
 
-// speedTest keeps Test speed from running more than once per speedEvery. It holds only the
-// last encoded result: the results themselves travel in the page's query.
+// speedTest keeps Test speed from running more than once per speedEvery for the same servers.
+// It holds only the last encoded result: the results themselves travel in the page's query.
 // ponytail: a request that arrives during a test waits for it, then gets its result.
+// ponytail: new custom servers re-measure the presets too; measure only those if that's slow.
 type speedTest struct {
 	mu   sync.Mutex
 	at   time.Time
+	key  string // the custom servers the last result covers
 	last string
 }
 
-// run returns the last result while it's under speedEvery old, else runs measure.
-func (speed *speedTest) run(ctx context.Context, now time.Time, measure func(context.Context) string) (string, time.Time) {
+// run returns the last result while it's under speedEvery old and covers the same custom
+// servers (key), else runs measure.
+func (speed *speedTest) run(ctx context.Context, now time.Time, key string, measure func(context.Context) string) (string, time.Time) {
 	speed.mu.Lock()
 	defer speed.mu.Unlock()
 
-	if speed.last != "" && now.Sub(speed.at) < speedEvery {
+	if speed.last != "" && speed.key == key && now.Sub(speed.at) < speedEvery {
 		return speed.last, speed.at
 	}
 
-	speed.last, speed.at = measure(ctx), now
+	speed.last, speed.at, speed.key = measure(ctx), now, key
 
 	return speed.last, speed.at
 }
 
 // speedTargets lists the providers to test and their addresses: every preset, plus Custom
-// when it's marked and valid, at most its first maxCustomTested addresses.
+// when it's marked and valid.
 func speedTargets(choice dnsChoice) ([]string, map[string][]string) {
 	presets := store.UpstreamPresets()
 	ids := make([]string, 0, len(presets)+1)
@@ -63,7 +65,7 @@ func speedTargets(choice dnsChoice) ([]string, map[string][]string) {
 	if choice.Provider == customID {
 		if custom, err := choice.upstreams(); err == nil {
 			ids = append(ids, customID)
-			targets[customID] = custom[:min(len(custom), maxCustomTested)]
+			targets[customID] = custom
 		}
 	}
 
