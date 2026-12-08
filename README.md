@@ -300,7 +300,9 @@ echo "nameserver <pi-ip>" | sudo tee /etc/resolver/home.arpa
 sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder
 ```
 
-Everything else keeps going through the VPN or DNS app. Away from home, only local names fail. Some corporate VPNs force all DNS through themselves and ignore this file. Don't use `.local` as the domain: macOS sends `.local` names only to multicast DNS (Bonjour), never to a DNS server.
+Everything else keeps going through the VPN or DNS app. Away from home, only local names fail.
+
+The file matches by suffix: `/etc/resolver/home` sends every `*.home` name to the Pi, `host.home` included. If you want every `*.home` name to resolve this way, set the domain to `home` on the Settings page, so that `nas.home` resolves, and name the file `home`. dns-home answers unknown names under its domain with NXDOMAIN rather than forwarding them, so nothing on the internet ending in that suffix will resolve from that Mac. `home` isn't reserved, so `home.arpa` is the safer choice. Some corporate VPNs force all DNS through themselves and ignore this file. Don't use `.local` as the domain: macOS sends `.local` names only to multicast DNS (Bonjour), never to a DNS server.
 
 ## Running locally
 
