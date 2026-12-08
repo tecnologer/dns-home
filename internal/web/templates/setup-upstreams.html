@@ -1,0 +1,36 @@
+{{template "top" .}}
+<form method="post" action="/setup/upstreams" class="card narrow wide">
+  <h1>Where should other lookups go?</h1>
+  {{template "setup-steps" .Steps}}
+  <p class="step-text">Step 3 of 4: DNS settings · DNS provider (2 of 3)</p>
+  <p class="hint">Names that aren't your devices (google.com, netflix.com…) are looked up by a public DNS provider.</p>
+  <fieldset{{if and .Error (not .CustomChecked)}} aria-invalid="true"{{end}}>
+    <legend class="sr">Where should other lookups go?</legend>
+    {{range .Options}}<label class="option">
+      <input type="radio" name="provider" value="{{.ID}}"{{if .Checked}} checked{{end}}>
+      <span class="option-name">{{.Label}}</span>{{with .Speed}} {{template "speed" .}}{{end}}
+      <small>{{.Policy}}</small>
+    </label>
+    {{end}}<label class="option">
+      <input type="radio" name="provider" value="custom"{{if .CustomChecked}} checked{{end}}>
+      <span class="option-name">Custom</span>{{with .CustomSpeed}} {{template "speed" .}}{{end}}
+      <input name="custom_upstreams" value="{{.Choice.Custom}}" spellcheck="false" aria-label="Custom servers" placeholder="9.9.9.9, 149.112.112.112"{{if and .Error .CustomChecked}} autofocus aria-invalid="true"{{end}}>
+      <small>Your own servers, comma separated. Use two addresses from the same provider. Your router is usually a slow choice.</small>
+      {{if .CustomCapped}}<small class="hint">Only the first 4 custom addresses were tested.</small>{{end}}
+    </label>
+  </fieldset>
+  {{with .Measured}}<p class="hint" role="status">Measured from this Pi {{.}}: typical time for one lookup, using both popular and never-visited names. It changes with the time of day and your connection, and a difference of a few tens of milliseconds isn't noticeable when browsing.</p>{{end}}
+  <input type="hidden" name="domain" value="{{.Choice.Domain}}">
+  {{with .Return}}<input type="hidden" name="return" value="{{.}}">{{end}}
+  <div class="form-actions">
+    <button class="btn primary">Continue</button>
+    <button class="btn ghost" name="use" value="recommended">Use recommended (Quad9)</button>
+  </div>
+  <p class="speed-test">Not sure? <button class="btn ghost" formaction="/setup/upstreams/test">Test speed</button>
+    <small>Checks how fast each provider answers from this Pi. Takes a few seconds.</small></p>
+  <p class="nav-links"><a href="{{.Back}}">Back</a></p>
+  {{template "setup-skip-link"}}
+</form>
+{{template "bottom"}}
+
+{{define "speed"}}{{if .Answered}}<code>{{.Millis}} ms</code>{{if .Fastest}} <span class="pill on">Fastest</span>{{end}}{{if .Partial}} <small class="hint">Some lookups didn't answer.</small>{{end}}{{else}}<span class="pill off">No response</span>{{end}}{{end}}

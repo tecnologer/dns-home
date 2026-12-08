@@ -152,43 +152,59 @@ type servers struct {
 func serve(ctx context.Context, cmd *cli.Command) error {
 	dir := cmd.String("state-dir")
 
-	err := os.MkdirAll(dir, stateDirPerm)
+	states, tlsCert, err := openState(dir)
 	if err != nil {
-		return fmt.Errorf("creating state dir: %w", err)
+		return err
 	}
-
-	states, err := store.Open(filepath.Join(dir, "state.json"))
-	if err != nil {
-		return fmt.Errorf("opening state: %w", err)
-	}
-
-	tlsCert, fingerprint, err := cert.LoadOrCreate(dir)
-	if err != nil {
-		return fmt.Errorf("tls certificate: %w", err)
-	}
-
-	slog.Info("dns-home starting", "version", version, "built", buildTime(), "tls_sha256", fingerprint)
 
 	neigh := arp.New("/proc/net/arp")
 	go neigh.Run(ctx)
 
 	tlsProxyAddr := cmd.String("tls-proxy-addr")
 
-	ui := web.New(states, neigh, version, filepath.Join(dir, "icons"), tlsProxyAddr != "")
+	dnsResolver := resolver.New(states, neigh, tlsProxyAddr != "")
+
+	ui := web.New(states, neigh, version, filepath.Join(dir, "icons"), tlsProxyAddr != "", dnsResolver.Stats)
 	go ui.CheckUpdates(ctx)
 
-	srvs := newServers(cmd, resolver.New(states, neigh, tlsProxyAddr != ""), ui.Handler(), tlsCert)
+	srvs := newServers(cmd, dnsResolver, ui.Handler(), tlsCert)
+	optionalServers(srvs, cmd.String("proxy-addr"), tlsProxyAddr, states, neigh)
 
-	if addr := cmd.String("proxy-addr"); addr != "" {
+	return srvs.run(ctx, cmd.String("dns-addr"), cmd.String("https-addr"))
+}
+
+// openState creates the state dir if needed, then loads the state and the TLS certificate.
+func openState(dir string) (*store.Store, tls.Certificate, error) {
+	err := os.MkdirAll(dir, stateDirPerm)
+	if err != nil {
+		return nil, tls.Certificate{}, fmt.Errorf("creating state dir: %w", err)
+	}
+
+	states, err := store.Open(filepath.Join(dir, "state.json"))
+	if err != nil {
+		return nil, tls.Certificate{}, fmt.Errorf("opening state: %w", err)
+	}
+
+	tlsCert, fingerprint, err := cert.LoadOrCreate(dir)
+	if err != nil {
+		return nil, tls.Certificate{}, fmt.Errorf("tls certificate: %w", err)
+	}
+
+	slog.Info("dns-home starting", "version", version, "built", buildTime(), "tls_sha256", fingerprint)
+
+	return states, tlsCert, nil
+}
+
+// optionalServers adds the proxies whose address is set.
+func optionalServers(srvs *servers, proxyAddr, tlsProxyAddr string, states *store.Store, neigh *arp.NeighbourTable) {
+	if proxyAddr != "" {
 		// No read or write timeouts: proxied apps keep websockets open.
-		srvs.proxy = &http.Server{Addr: addr, Handler: proxy.New(states, neigh), ReadHeaderTimeout: 5 * time.Second}
+		srvs.proxy = &http.Server{Addr: proxyAddr, Handler: proxy.New(states, neigh), ReadHeaderTimeout: 5 * time.Second}
 	}
 
 	if tlsProxyAddr != "" {
 		srvs.tlsProxy, srvs.tlsProxyAddr = proxy.NewTLS(states, neigh), tlsProxyAddr
 	}
-
-	return srvs.run(ctx, cmd.String("dns-addr"), cmd.String("https-addr"))
 }
 
 func newServers(cmd *cli.Command, dnsHandler dns.Handler, handler http.Handler, tlsCert tls.Certificate) *servers {

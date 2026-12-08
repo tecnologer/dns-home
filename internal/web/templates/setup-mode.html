@@ -1,0 +1,26 @@
+{{template "top" .}}
+<div class="card narrow">
+  <img class="logo" src="/static/logo.svg" alt="" width="48" height="48">
+  <h1>How do you want to set up DNS?</h1>
+  {{template "setup-steps" .Steps}}
+  <p class="step-text">Step 2 of 4: Setup type</p>
+
+  <form method="post" action="/setup/express" class="option">
+    <h2>Express (recommended)</h2>
+    <p class="hint">Use the default settings: devices are named NAME.home.arpa and other lookups go to Quad9, which blocks known malicious sites.</p>
+    <button class="btn primary">Use Express</button>
+  </form>
+
+  <form method="get" action="/setup/domain" class="option">
+    <h2>Custom</h2>
+    <p class="hint">Choose the local domain and the DNS provider yourself (you can test their speed from this Pi), then review before saving.</p>
+    <button class="btn ghost">Choose settings</button>
+  </form>
+
+  {{if .Keep}}<p><a href="/setup/device">Keep my saved settings and go to the last step</a></p>
+  <p class="hint">Devices are named NAME.{{.Domain}} and lookups go to {{.Provider}}.</p>{{end}}
+
+  <p class="hint">You can change everything later in Settings.</p>
+  {{template "setup-skip-link"}}
+</div>
+{{template "bottom"}}

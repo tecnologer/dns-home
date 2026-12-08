@@ -1,0 +1,30 @@
+{{template "top" .}}
+<div class="card narrow">
+  <img class="logo" src="/static/logo.svg" alt="" width="48" height="48">
+  <h1>Point your network at dns-home</h1>
+  {{template "setup-steps" .Steps}}
+  <p class="step-text">Step 4 of 4: First device</p>
+  {{with .PiAddr}}<p>For your devices to use these names, set your router's DNS server to this Pi: <code>{{.}}</code></p>
+  {{else}}<p>For your devices to use these names, set your router's DNS server to this Pi's IP address (the one in the setup link that install printed).</p>{{end}}
+  <p class="hint">Leave the second DNS server empty, or set it to the same address. A public one like 8.8.8.8 there would make your names fail at random. Devices pick up the change when they reconnect to Wi-Fi.</p>
+
+  {{if .HasDevices}}
+  <form method="post" action="/setup/finish">
+    <input type="hidden" name="result" value="complete">
+    <button class="btn primary block">Go to devices</button>
+  </form>
+  {{else}}
+  <h2>Then add your first device</h2>
+  <p class="hint">Next you'll give a device a name, like nas, and its IP or MAC address. It will answer as nas.{{.Domain}}. You'll find both in your router's list of connected devices.</p>
+  <form method="post" action="/setup/finish">
+    <input type="hidden" name="result" value="complete">
+    <button class="btn primary block">Add my first device</button>
+  </form>
+  <form method="post" action="/setup/finish">
+    <input type="hidden" name="result" value="complete">
+    <button class="btn ghost block">Skip for now</button>
+  </form>
+  {{end}}
+  {{template "setup-skip-link"}}
+</div>
+{{template "bottom"}}

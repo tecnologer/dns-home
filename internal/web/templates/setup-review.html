@@ -1,0 +1,25 @@
+{{template "top" .}}
+<form method="post" action="/setup/review" class="card narrow">
+  <h1>Check your settings</h1>
+  {{template "setup-steps" .Steps}}
+  <p class="step-text">Step 3 of 4: DNS settings · Review (3 of 3)</p>
+  <p class="hint">Nothing is saved until you press Save settings.</p>
+  <dl class="review">
+    <dt>Admin account</dt><dd>Created, with two-factor sign-in</dd>
+    <dt>Local domain</dt>
+    <dd>{{.Choice.Domain}} <a href="{{.EditDomain}}">Change</a>
+      <small>Devices answer as NAME.{{.Choice.Domain}}</small>
+      {{range .DomainWarnings}}<p class="alert warn" role="status">Heads up: {{.}}</p>{{end}}</dd>
+    <dt>DNS provider</dt>
+    <dd>{{.Provider.Label}} <a href="{{.EditProvider}}">Change</a>
+      <small>{{.Provider.Policy}}</small></dd>
+  </dl>
+  <input type="hidden" name="domain" value="{{.Choice.Domain}}">
+  <input type="hidden" name="provider" value="{{.Choice.Provider}}">
+  <input type="hidden" name="custom_upstreams" value="{{.Choice.Custom}}">
+  <p class="hint">You can change all of this later in Settings.</p>
+  <button class="btn primary block">Save settings</button>
+  <p class="nav-links"><a href="{{.Back}}">Back</a></p>
+  {{template "setup-skip-link"}}
+</form>
+{{template "bottom"}}

@@ -1,0 +1,8 @@
+{{template "top" .}}
+<form method="post" action="/setup/finish" class="card narrow">
+  <h1>Skip the rest of setup?</h1>
+  <p class="hint">Your admin account is ready. Anything you haven't saved in setup is discarded, and dns-home keeps its current settings: devices named NAME.{{.Domain}}, lookups sent to {{.Provider}}. You can change them anytime in Settings.</p>
+  <input type="hidden" name="result" value="skipped">
+  <div class="form-actions"><button class="btn primary">Skip setup</button> <a href="/setup/mode">Back to setup</a></div>
+</form>
+{{template "bottom"}}

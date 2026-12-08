@@ -78,6 +78,22 @@
 
     for (const identity of document.querySelectorAll(".identity")) deviceForm(identity.closest("form"));
 
+    // Setup, DNS provider: typing in the Custom field marks Custom; Test speed says it's working.
+    const custom = document.querySelector('input[name="custom_upstreams"]:not([type=hidden])');
+    if (custom) {
+      const pick = () => { document.querySelector('input[name="provider"][value="custom"]').checked = true; };
+      custom.addEventListener("focus", pick);
+      custom.addEventListener("input", pick);
+    }
+    const tester = document.querySelector('button[formaction="/setup/upstreams/test"]');
+    if (tester) {
+      tester.form.addEventListener("submit", (event) => {
+        if (event.submitter !== tester) return;
+        // Disable after this tick: a disabled submitter's value wouldn't be sent.
+        setTimeout(() => { tester.disabled = true; tester.textContent = "Testing…"; });
+      });
+    }
+
     // Close an open icon popover on outside click or Escape.
     document.addEventListener("click", (event) => {
       for (const pick of document.querySelectorAll(".iconpick[open]")) {

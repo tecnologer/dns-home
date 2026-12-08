@@ -2,7 +2,7 @@
 :root {
   --bg: #f7f8fa; --surface: #fff; --sunken: #f1f3f5; --fg: #16191d; --muted: #646d78; --line: #e3e6ea; --line-strong: #cfd4da;
   --accent: #2f6bff; --accent-fg: #fff; --accent-soft: #e8efff;
-  --danger: #d23b30; --danger-soft: #fdecea; --ok: #18864b; --ok-soft: #e4f5eb;
+  --danger: #d23b30; --danger-soft: #fdecea; --ok: #18864b; --ok-soft: #e4f5eb; --warn: #8a5a00; --warn-soft: #fff4d6;
   --shadow: 0 1px 2px rgb(16 24 40 / .06), 0 1px 3px rgb(16 24 40 / .08);
   --radius: 12px;
   color-scheme: light;
@@ -10,7 +10,7 @@
 :root[data-theme="dark"] {
   --bg: #0f1114; --surface: #171a1f; --sunken: #1e2228; --fg: #e8eaed; --muted: #959ea9; --line: #262b32; --line-strong: #343a42;
   --accent: #6b97ff; --accent-fg: #0b1020; --accent-soft: #1b2540;
-  --danger: #ff6b61; --danger-soft: #3a1d1b; --ok: #4ccf86; --ok-soft: #15301f;
+  --danger: #ff6b61; --danger-soft: #3a1d1b; --ok: #4ccf86; --ok-soft: #15301f; --warn: #f0b429; --warn-soft: #33290f;
   --shadow: 0 1px 2px rgb(0 0 0 / .4);
   color-scheme: dark;
 }
@@ -18,7 +18,7 @@
   :root:not([data-theme="light"]) {
     --bg: #0f1114; --surface: #171a1f; --sunken: #1e2228; --fg: #e8eaed; --muted: #959ea9; --line: #262b32; --line-strong: #343a42;
     --accent: #6b97ff; --accent-fg: #0b1020; --accent-soft: #1b2540;
-    --danger: #ff6b61; --danger-soft: #3a1d1b; --ok: #4ccf86; --ok-soft: #15301f;
+    --danger: #ff6b61; --danger-soft: #3a1d1b; --ok: #4ccf86; --ok-soft: #15301f; --warn: #f0b429; --warn-soft: #33290f;
     --shadow: 0 1px 2px rgb(0 0 0 / .4);
     color-scheme: dark;
   }
@@ -87,6 +87,7 @@ textarea { resize: vertical; }
 .alert { padding: 10px 14px; border-radius: 10px; border: 1px solid; }
 .alert.error { background: var(--danger-soft); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 30%, transparent); }
 .alert.ok { background: var(--ok-soft); color: var(--ok); border-color: color-mix(in srgb, var(--ok) 30%, transparent); }
+.alert.warn { background: var(--warn-soft); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 30%, transparent); }
 
 /* Cards */
 .card, .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; margin-bottom: 16px; box-shadow: var(--shadow); }
@@ -235,3 +236,37 @@ textarea { resize: vertical; }
   .tiles { grid-template-columns: repeat(5, 40px); }
   .choice { width: 40px; height: 40px; }
 }
+
+/* DNS health card */
+dl.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin: 0 0 16px; }
+dl.stats dt { color: var(--muted); font-size: .87rem; }
+dl.stats dd { margin: 2px 0 0; font-size: 1.3rem; font-weight: 600; }
+table.stats { width: 100%; border-collapse: collapse; font-size: .92rem; }
+table.stats th { color: var(--muted); font-weight: 500; text-align: left; }
+table.stats th, table.stats td { padding: 6px 8px 6px 0; border-bottom: 1px solid var(--line); }
+
+/* Setup wizard */
+.narrow.wide { max-width: 480px; }
+.step-text { text-align: center; color: var(--muted); margin: -12px 0 16px; font-size: .87rem; }
+.progress { display: flex; gap: 6px; list-style: none; margin: 0 0 16px; padding: 0; counter-reset: phase; font-size: .8rem; }
+.progress li { flex: 1; padding-top: 6px; border-top: 3px solid var(--line); color: var(--muted); counter-increment: phase; }
+.progress li::before { content: counter(phase) ". "; }
+.progress li.done { border-top-color: var(--ok); color: var(--fg); }
+.progress li.done::before { content: "✓ "; color: var(--ok); }
+.progress li[aria-current] { border-top-color: var(--accent); color: var(--fg); font-weight: 600; }
+.progress small { color: var(--muted); font-weight: 400; }
+.narrow fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.option { display: block; padding: 12px 14px; margin-bottom: 8px; border: 1px solid var(--line-strong); border-radius: 10px; font-weight: 400; }
+.option:has(input[type=radio]:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.option h2 { margin-top: 0; }
+.option .option-name { font-weight: 550; margin-left: 4px; }
+.option code { float: right; }
+.option .pill { margin-left: 6px; }
+.speed-test { margin-top: 16px; }
+.speed-test small { display: block; margin-top: 4px; color: var(--muted); }
+.nav-links, .skip { margin: 12px 0 0; font-size: .87rem; }
+.skip { text-align: right; }
+dl.review { display: grid; grid-template-columns: auto 1fr; gap: 10px 14px; margin: 0 0 16px; }
+dl.review dt { color: var(--muted); }
+dl.review dd { margin: 0; }
+dl.review small { display: block; color: var(--muted); }

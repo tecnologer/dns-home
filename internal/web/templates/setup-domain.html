@@ -1,0 +1,21 @@
+{{template "top" .}}
+<form method="post" action="/setup/domain" class="card narrow">
+  <h1>Name your home network</h1>
+  {{template "setup-steps" .Steps}}
+  <p class="step-text">Step 3 of 4: DNS settings · Domain (1 of 3)</p>
+  <p class="hint">Every device you add gets a name under this domain, like nas.home.arpa or printer.home.arpa.</p>
+  <label>Local domain
+    <input name="domain" value="{{.Choice.Domain}}" required spellcheck="false" aria-describedby="domain-help"{{if .Error}} autofocus aria-invalid="true"{{end}}>
+    <small id="domain-help">home.arpa is reserved for home networks, so it never clashes with a real website. Keep it unless you have a reason to change it.</small>
+  </label>
+  <input type="hidden" name="provider" value="{{.Choice.Provider}}">
+  <input type="hidden" name="custom_upstreams" value="{{.Choice.Custom}}">
+  {{with .Return}}<input type="hidden" name="return" value="{{.}}">{{end}}
+  <div class="form-actions">
+    <button class="btn primary">Continue</button>
+    <button class="btn ghost" name="use" value="recommended">Use recommended (home.arpa)</button>
+  </div>
+  <p class="nav-links"><a href="{{.Back}}">Back</a></p>
+  {{template "setup-skip-link"}}
+</form>
+{{template "bottom"}}

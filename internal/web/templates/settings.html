@@ -11,11 +11,30 @@
     </label>
     <label>Upstream DNS servers
       <input name="upstreams" value="{{.Upstreams}}" required spellcheck="false">
-      <small>Comma separated, e.g. <code>1.1.1.1, 8.8.8.8</code>. Used for every name that isn't a device.</small>
+      <small>Used for every name that isn't a device. Use two addresses of one provider, so every answer follows the same rules: <code>9.9.9.9, 149.112.112.112</code> (Quad9, blocks malicious sites) or <code>8.8.8.8, 8.8.4.4</code> (Google, unfiltered). Avoid your router: it's usually a slow forwarder.</small>
     </label>
   </div>
   <div class="form-actions"><button class="btn primary">Save DNS settings</button></div>
 </form>
+
+{{with .Health}}
+<section class="card">
+  <h2>DNS health</h2>
+  <p class="hint">Lookups for names that aren't devices, since the last restart, {{.Age}}. Reload the page to update.</p>
+  <dl class="stats">
+    <dt>External lookups</dt><dd>{{.External}}</dd>
+    <dt>Over 1 second</dt><dd>{{.Slow}}</dd>
+    <dt>Answered from the Pi</dt><dd>{{.FromPiShare}}</dd>
+    <dt>Asked a second server</dt><dd>{{.HedgedShare}}</dd>
+  </dl>
+  <table class="stats">
+    <thead><tr><th>Server</th><th>Typical</th><th>Answered</th><th>Failed</th><th>Status</th></tr></thead>
+    <tbody>
+    {{range .Rows}}<tr><td>{{.Name}}</td><td>{{.Latency}}</td><td>{{.Answered}}</td><td>{{.Failed}}</td><td>{{if .NotResponding}}<span class="pill off">Not responding</span>{{else if .IsSlow}}<span class="pill off">Slow</span>{{end}}</td></tr>
+    {{end}}</tbody>
+  </table>
+</section>
+{{end}}
 
 <form method="post" action="/settings/password" class="card">
   <h2>Change password</h2>

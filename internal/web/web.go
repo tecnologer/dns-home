@@ -4,11 +4,9 @@ import (
 	"bytes"
 	"context"
 	"embed"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"html/template"
-	"image/png"
 	"log/slog"
 	"net"
 	"net/http"
@@ -21,10 +19,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/pquerna/otp"
-	"github.com/pquerna/otp/totp"
 	"github.com/tecnologer/dns-home/internal/arp"
 	"github.com/tecnologer/dns-home/internal/auth"
+	"github.com/tecnologer/dns-home/internal/resolver"
 	"github.com/tecnologer/dns-home/internal/store"
 	"github.com/tecnologer/dns-home/internal/update"
 )
@@ -44,6 +41,7 @@ const (
 	updateCheckEvery  = 24 * time.Hour
 	genericLoginError = "Invalid password or authenticator code."
 	totpIssuer        = "dns-home"
+	titleSignIn       = "Sign in"
 )
 
 // errBadLogin is shown to the user as genericLoginError, whichever credential was wrong.
@@ -61,12 +59,21 @@ type Web struct {
 	latest  atomic.Value // newest release tag seen, string
 	// tlsProxy is whether HTTPS services open without a port, through the TLS proxy.
 	tlsProxy bool
+	dnsStats func() resolver.Stats // nil: no DNS health card
+	// measure times lookups to DNS providers for Test speed; speed limits how often it runs.
+	measure func(ctx context.Context, addrs []string) map[string][]time.Duration
+	speed   speedTest
 }
 
 // New returns the web UI. version is shown on the settings page; iconDir holds uploaded device
-// icons; tlsProxy is whether the TLS proxy runs, so HTTPS links need no port.
-func New(db *store.Store, neigh *arp.NeighbourTable, version, iconDir string, tlsProxy bool) *Web {
+// icons; tlsProxy is whether the TLS proxy runs, so HTTPS links need no port; dnsStats feeds
+// the DNS health card, which is hidden when it's nil.
+func New(
+	db *store.Store, neigh *arp.NeighbourTable, version, iconDir string, tlsProxy bool, dnsStats func() resolver.Stats,
+) *Web {
 	return &Web{
+		dnsStats: dnsStats,
+		measure:  resolver.Measure,
 		store:    db,
 		version:  version,
 		iconDir:  iconDir,
@@ -88,6 +95,18 @@ func (web *Web) Handler() http.Handler {
 	mux.HandleFunc("GET /login", web.loginGet)
 	mux.HandleFunc("POST /login", web.loginPost)
 	mux.HandleFunc("POST /logout", web.logout)
+	mux.HandleFunc("GET /setup/mode", web.auth(web.wizard(web.setupModeGet)))
+	mux.HandleFunc("GET /setup/skip", web.auth(web.wizard(web.setupSkipGet)))
+	mux.HandleFunc("POST /setup/express", web.auth(web.wizard(web.setupExpress)))
+	mux.HandleFunc("GET /setup/device", web.auth(web.wizard(web.setupDeviceGet)))
+	mux.HandleFunc("GET /setup/domain", web.auth(web.wizard(web.setupDomainGet)))
+	mux.HandleFunc("POST /setup/domain", web.auth(web.wizard(web.setupDomainPost)))
+	mux.HandleFunc("GET /setup/upstreams", web.auth(web.wizard(web.setupUpstreamsGet)))
+	mux.HandleFunc("POST /setup/upstreams", web.auth(web.wizard(web.setupUpstreamsPost)))
+	mux.HandleFunc("POST /setup/upstreams/test", web.auth(web.wizard(web.setupSpeedTest)))
+	mux.HandleFunc("GET /setup/review", web.auth(web.wizard(web.setupReviewGet)))
+	mux.HandleFunc("POST /setup/review", web.auth(web.wizard(web.setupReviewPost)))
+	mux.HandleFunc("POST /setup/finish", web.auth(web.setupFinish))
 
 	mux.HandleFunc("GET /{$}", web.auth(web.devicesGet))
 	mux.HandleFunc("GET /icons/{file}", web.auth(web.serveIcon))
@@ -145,14 +164,19 @@ func (web *Web) auth(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 
-		cookie, err := req.Cookie(auth.SessionCookie)
-		if err != nil || !web.sess.Valid(cookie.Value, time.Now()) {
+		if !web.signedIn(req) {
 			http.Redirect(writer, req, "/login", http.StatusSeeOther)
 			return
 		}
 
 		next(writer, req)
 	}
+}
+
+func (web *Web) signedIn(req *http.Request) bool {
+	cookie, err := req.Cookie(auth.SessionCookie)
+
+	return err == nil && web.sess.Valid(cookie.Value, time.Now())
 }
 
 func (web *Web) render(writer http.ResponseWriter, status int, name string, data map[string]any) {
@@ -184,120 +208,6 @@ func (web *Web) startSession(writer http.ResponseWriter, req *http.Request) {
 	})
 }
 
-// --- first-run setup ---
-
-func (web *Web) setupAllowed(writer http.ResponseWriter, req *http.Request) bool {
-	if web.store.HasAdmin() {
-		http.NotFound(writer, req)
-		return false
-	}
-
-	if addr := clientIP(req); !addr.IsPrivate() && !addr.IsLoopback() && !addr.IsLinkLocalUnicast() {
-		http.Error(writer, "setup is only available from the local network", http.StatusForbidden)
-		return false
-	}
-
-	return true
-}
-
-func (web *Web) setupGet(writer http.ResponseWriter, req *http.Request) {
-	if !web.setupAllowed(writer, req) {
-		return
-	}
-
-	key, err := totp.Generate(totp.GenerateOpts{Issuer: totpIssuer, AccountName: "admin"})
-	if err != nil {
-		http.Error(writer, "internal error", http.StatusInternalServerError)
-		return
-	}
-
-	web.renderSetup(writer, http.StatusOK, key.Secret(), "")
-}
-
-func (web *Web) renderSetup(writer http.ResponseWriter, status int, secret, errMsg string) {
-	data := map[string]any{"Title": "Setup", "Secret": secret, "Error": errMsg}
-
-	if qr := totpQR(secret); qr != "" {
-		// Safe: a data URI built here from a PNG we just encoded, no user input.
-		data["QR"] = template.URL(qr) //nolint:gosec // see above
-	}
-
-	web.render(writer, status, "setup.html", data)
-}
-
-// totpQR returns a PNG data URI of the otpauth QR code, or "" if it can't be built.
-func totpQR(secret string) string {
-	key, err := otp.NewKeyFromURL(fmt.Sprintf("otpauth://totp/dns-home:admin?secret=%s&issuer=dns-home", url.QueryEscape(secret)))
-	if err != nil {
-		return ""
-	}
-
-	img, err := key.Image(qrSize, qrSize)
-	if err != nil {
-		return ""
-	}
-
-	var buf bytes.Buffer
-	if png.Encode(&buf, img) != nil {
-		return ""
-	}
-
-	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
-}
-
-func (web *Web) setupPost(writer http.ResponseWriter, req *http.Request) {
-	if !web.setupAllowed(writer, req) {
-		return
-	}
-
-	secret := req.PostFormValue("secret")
-	password := req.PostFormValue("password")
-
-	if err := checkNewPassword(password, req.PostFormValue("confirm")); err != nil {
-		web.renderSetup(writer, http.StatusBadRequest, secret, err.Error())
-		return
-	}
-
-	step, valid := auth.CheckTOTP(secret, req.PostFormValue("code"), time.Now(), 0)
-	if !valid {
-		web.renderSetup(writer, http.StatusBadRequest, secret, "The authenticator code is wrong. Check the time on your phone and try again.")
-		return
-	}
-
-	hash := web.hash.Hash(password)
-
-	err := web.store.Update(func(state *store.State) error {
-		if state.Admin != nil {
-			return errors.New("already configured")
-		}
-
-		state.Admin = &store.Admin{PasswordHash: hash, TOTPSecret: secret, LastTOTPStep: step}
-
-		return nil
-	})
-	if err != nil {
-		http.Error(writer, err.Error(), http.StatusConflict)
-		return
-	}
-
-	slog.Info("web: admin account created", "client", clientIP(req))
-	web.startSession(writer, req)
-	http.Redirect(writer, req, "/", http.StatusSeeOther)
-}
-
-func checkNewPassword(password, confirm string) error {
-	switch {
-	case len(password) < minPasswordLen:
-		return fmt.Errorf("password must be at least %d characters", minPasswordLen)
-	case len(password) > maxPasswordLen:
-		return fmt.Errorf("password must be at most %d characters", maxPasswordLen)
-	case password != confirm:
-		return errors.New("passwords don't match")
-	}
-
-	return nil
-}
-
 // --- login ---
 
 func (web *Web) loginGet(writer http.ResponseWriter, req *http.Request) {
@@ -306,20 +216,26 @@ func (web *Web) loginGet(writer http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	web.render(writer, http.StatusOK, "login.html", map[string]any{"Title": "Sign in"})
+	web.render(writer, http.StatusOK, "login.html", map[string]any{"Title": titleSignIn})
 }
 
 func (web *Web) loginPost(writer http.ResponseWriter, req *http.Request) {
 	client := clientIP(req).String()
 
 	if err := web.verifyCredentials(client, req.PostFormValue("password"), req.PostFormValue("code")); err != nil {
-		web.render(writer, loginErrorStatus(err), "login.html", map[string]any{"Title": "Sign in", "Error": loginErrorMessage(err)})
+		web.render(writer, loginErrorStatus(err), "login.html", map[string]any{"Title": titleSignIn, "Error": loginErrorMessage(err)})
 		return
 	}
 
 	slog.Info("web: login", "client", client)
 	web.startSession(writer, req)
-	http.Redirect(writer, req, "/", http.StatusSeeOther)
+
+	target := "/"
+	if web.store.Snapshot().SetupPending {
+		target = "/setup/mode?resumed=1"
+	}
+
+	http.Redirect(writer, req, target, http.StatusSeeOther)
 }
 
 // verifyCredentials checks password + TOTP under the rate limiter and records the used TOTP step.
@@ -471,10 +387,13 @@ type deviceInput struct {
 }
 
 func (web *Web) devicesGet(writer http.ResponseWriter, req *http.Request) {
-	web.renderDevices(req.Context(), writer, http.StatusOK, "", deviceInput{})
+	msg := setupMessage(req.URL.Query().Get("setup"), len(web.store.Snapshot().Devices) > 0)
+	web.renderDevices(req.Context(), writer, http.StatusOK, "", msg, deviceInput{})
 }
 
-func (web *Web) renderDevices(ctx context.Context, writer http.ResponseWriter, status int, errMsg string, submitted deviceInput) {
+func (web *Web) renderDevices(
+	ctx context.Context, writer http.ResponseWriter, status int, errMsg, msg string, submitted deviceInput,
+) {
 	state := web.store.Snapshot()
 
 	rows := make([]deviceRow, 0, len(state.Devices))
@@ -517,7 +436,7 @@ func (web *Web) renderDevices(ctx context.Context, writer http.ResponseWriter, s
 	probeServices(ctx, rows)
 
 	web.render(writer, status, "devices.html", map[string]any{
-		"Title": "Devices", "Nav": true, "Error": errMsg, "Domain": state.Domain, "Devices": rows,
+		"Title": "Devices", "Nav": true, "Error": errMsg, "Msg": msg, "Domain": state.Domain, "Devices": rows,
 		"New": newDeviceInput(submitted, web.tlsProxy), "AddOpen": len(rows) == 0 || (errMsg != "" && submitted.OldName == ""),
 	})
 }
@@ -655,7 +574,7 @@ func (web *Web) saveDevice(writer http.ResponseWriter, req *http.Request, oldNam
 	}
 
 	if err != nil {
-		web.renderDevices(req.Context(), writer, http.StatusBadRequest, err.Error(), submitted)
+		web.renderDevices(req.Context(), writer, http.StatusBadRequest, err.Error(), "", submitted)
 
 		return
 	}
@@ -793,7 +712,7 @@ func (web *Web) deviceDelete(writer http.ResponseWriter, req *http.Request) {
 		return nil
 	})
 	if err != nil {
-		web.renderDevices(req.Context(), writer, http.StatusInternalServerError, err.Error(), deviceInput{})
+		web.renderDevices(req.Context(), writer, http.StatusInternalServerError, err.Error(), "", deviceInput{})
 		return
 	}
 
@@ -816,35 +735,32 @@ func (web *Web) renderSettings(writer http.ResponseWriter, status int, errMsg, s
 
 	msg := ""
 
+	var warnings []string
+
 	switch saved {
 	case "settings":
 		msg = "Settings saved."
+		warnings = dnsWarnings(state.Domain, state.Upstreams)
 	case "password":
 		msg = "Password changed. Other sessions were signed out."
 	}
 
+	var card *health
+	if web.dnsStats != nil {
+		card = healthFor(web.dnsStats(), time.Now())
+	}
+
 	web.render(writer, status, "settings.html", map[string]any{
-		"Title": "Settings", "Nav": true, "Error": errMsg, "Msg": msg,
+		"Title": "Settings", "Nav": true, "Error": errMsg, "Msg": msg, "Warnings": warnings,
 		"Domain": state.Domain, "Upstreams": strings.Join(state.Upstreams, ", "),
-		"Version": web.version, "Latest": latest,
+		"Version": web.version, "Latest": latest, "Health": card,
 	})
 }
 
 func (web *Web) settingsPost(writer http.ResponseWriter, req *http.Request) {
-	domain, err := store.NormalizeDomain(req.PostFormValue("domain"))
-
-	var upstreams []string
+	domain, upstreams, err := parseDNS(req.PostFormValue("domain"), req.PostFormValue("upstreams"))
 	if err == nil {
-		upstreams, err = store.NormalizeUpstreams(req.PostFormValue("upstreams"))
-	}
-
-	if err == nil {
-		err = web.store.Update(func(state *store.State) error {
-			state.Domain = domain
-			state.Upstreams = upstreams
-
-			return nil
-		})
+		err = web.saveDNS(domain, upstreams)
 	}
 
 	if err != nil {
@@ -855,11 +771,40 @@ func (web *Web) settingsPost(writer http.ResponseWriter, req *http.Request) {
 	http.Redirect(writer, req, "/settings?saved=settings", http.StatusSeeOther)
 }
 
+// parseDNS validates the DNS settings as Settings and the setup wizard both take them.
+func parseDNS(domainRaw, upstreamsRaw string) (string, []string, error) {
+	domain, err := store.NormalizeDomain(domainRaw)
+	if err != nil {
+		return "", nil, fmt.Errorf("%w", err) // the message already names the field
+	}
+
+	upstreams, err := store.NormalizeUpstreams(upstreamsRaw)
+	if err != nil {
+		return "", nil, fmt.Errorf("%w", err)
+	}
+
+	return domain, upstreams, nil
+}
+
+func (web *Web) saveDNS(domain string, upstreams []string) error {
+	err := web.store.Update(func(state *store.State) error {
+		state.Domain = domain
+		state.Upstreams = upstreams
+
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("saving DNS settings: %w", err)
+	}
+
+	return nil
+}
+
 func (web *Web) passwordPost(writer http.ResponseWriter, req *http.Request) {
 	password := req.PostFormValue("password")
 
 	if err := checkNewPassword(password, req.PostFormValue("confirm")); err != nil {
-		web.renderSettings(writer, http.StatusBadRequest, err.Error(), "")
+		web.renderSettings(writer, http.StatusBadRequest, sentence(err), "")
 		return
 	}
 

@@ -27,6 +27,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tecnologer/dns-home/internal/arp"
 	"github.com/tecnologer/dns-home/internal/auth"
+	"github.com/tecnologer/dns-home/internal/resolver"
 	"github.com/tecnologer/dns-home/internal/store"
 )
 
@@ -42,10 +43,13 @@ var (
 
 // webClient is a cookie-keeping HTTPS client for one test server.
 type webClient struct {
-	t      *testing.T
-	base   string
-	client *http.Client
-	ui     *Web
+	t        *testing.T
+	base     string
+	client   *http.Client
+	ui       *Web
+	secret   string       // the admin's TOTP secret, once created
+	setupAt  time.Time    // the instant whose code created the admin
+	measured *fakeMeasure // what Test speed asked to measure
 }
 
 func TestWebSetupRejects(t *testing.T) {
@@ -62,20 +66,20 @@ func TestWebSetupRejects(t *testing.T) {
 			name:     "short_password",
 			password: "short",
 			confirm:  "short",
-			wantBody: "password must be at least 12 characters",
+			wantBody: "Use at least 12 characters for the password.",
 		},
 		{
 			name:     "passwords_differ",
 			password: testPassword,
 			confirm:  testPassword + "x",
-			wantBody: "passwords don&#39;t match",
+			wantBody: "The two passwords don&#39;t match.",
 		},
 		{
 			name:     "wrong_code",
 			password: testPassword,
 			confirm:  testPassword,
 			badCode:  true,
-			wantBody: "The authenticator code is wrong",
+			wantBody: "That code didn&#39;t work.",
 		},
 	}
 
@@ -103,6 +107,9 @@ func TestWebSetupRejects(t *testing.T) {
 			})
 			require.Equal(t, http.StatusBadRequest, resp.StatusCode)
 			assert.Contains(t, body, test.wantBody)
+			assert.Contains(t, body, "For your security, enter the password again.")
+			assert.NotContains(t, body, `value="`+test.password+`"`, "passwords never go back to the browser")
+			assert.Contains(t, body, "Step 1 of 4: Account")
 		})
 	}
 }
@@ -372,7 +379,7 @@ func TestAppRowURL(t *testing.T) {
 func TestWebDevicesTLSProxy(t *testing.T) {
 	t.Parallel()
 
-	web := startWebWith(t, true)
+	web := startWebWith(t, true, nil)
 	web.setupAdmin()
 
 	resp, body := web.post("/devices", url.Values{
@@ -618,7 +625,7 @@ func TestWebLogin(t *testing.T) {
 			secret := web.setupAdmin()
 			web.post("/logout", nil)
 
-			code := mustCode(t, secret, time.Now().Add(test.codeAt))
+			code := mustCode(t, secret, web.setupAt.Add(test.codeAt))
 			if test.badCode {
 				code = "000000"
 			}
@@ -667,17 +674,20 @@ func TestWebLoginLockout(t *testing.T) {
 func startWeb(t *testing.T) *webClient {
 	t.Helper()
 
-	return startWebWith(t, false)
+	return startWebWith(t, false, nil)
 }
 
-// startWebWith starts the web UI, telling it whether the TLS proxy is on.
-func startWebWith(t *testing.T, tlsProxy bool) *webClient {
+// startWebWith starts the web UI, telling it whether the TLS proxy is on and where DNS
+// stats come from (nil: nowhere).
+func startWebWith(t *testing.T, tlsProxy bool, dnsStats func() resolver.Stats) *webClient {
 	t.Helper()
 
 	db, err := store.Open(filepath.Join(t.TempDir(), "state.json"))
 	require.NoError(t, err)
 
-	web := New(db, arp.New(os.DevNull), "dev", t.TempDir(), tlsProxy)
+	web := New(db, arp.New(os.DevNull), "dev", t.TempDir(), tlsProxy, dnsStats)
+	measured := &fakeMeasure{}
+	web.measure = measured.measure
 	srv := httptest.NewTLSServer(web.Handler())
 	t.Cleanup(srv.Close)
 
@@ -687,25 +697,20 @@ func startWebWith(t *testing.T, tlsProxy bool) *webClient {
 	client := srv.Client()
 	client.Jar = jar
 
-	return &webClient{t: t, base: srv.URL, client: client, ui: web}
+	return &webClient{t: t, base: srv.URL, client: client, ui: web, measured: measured}
 }
 
-// setupAdmin completes first-run setup with testPassword and returns the TOTP secret.
+// setupAdmin creates the admin with testPassword, skips the rest of the wizard, and returns
+// the TOTP secret.
 func (web *webClient) setupAdmin() string {
 	web.t.Helper()
 
-	_, body := web.get("/setup")
-	secret := setupSecret(web.t, body)
+	web.createAdmin()
 
-	resp, _ := web.post("/setup", url.Values{
-		"password": {testPassword},
-		"confirm":  {testPassword},
-		"secret":   {secret},
-		"code":     {mustCode(web.t, secret, time.Now())},
-	})
-	require.Equal(web.t, http.StatusOK, resp.StatusCode)
+	resp, _ := web.post("/setup/finish", url.Values{"result": {"skipped"}})
+	require.Equal(web.t, "/", resp.Request.URL.Path)
 
-	return secret
+	return web.secret
 }
 
 // withSession returns a second client for the same server, signed in with sessionID.

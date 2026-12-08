@@ -192,6 +192,115 @@ func TestServersRunKeepsGoingWhenTLSProxyPortIsBusy(t *testing.T) {
 	require.NoError(t, <-done, "a busy TLS proxy port must not stop DNS")
 }
 
+func TestOpenState(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		prepare   func(t *testing.T, dir string) string // returns the state dir to open
+		wantError string                                // a prefix that names the failing step
+	}{
+		{
+			name:    "new_dir",
+			prepare: func(_ *testing.T, dir string) string { return filepath.Join(dir, "state") },
+		},
+		{
+			name: "state_dir_is_a_file",
+			prepare: func(t *testing.T, dir string) string {
+				t.Helper()
+
+				file := filepath.Join(dir, "file")
+				require.NoError(t, os.WriteFile(file, nil, 0o600))
+
+				return filepath.Join(file, "state")
+			},
+			wantError: "creating state dir: ",
+		},
+		{
+			name: "broken_state_file",
+			prepare: func(t *testing.T, dir string) string {
+				t.Helper()
+
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "state.json"), []byte("{"), 0o600))
+
+				return dir
+			},
+			wantError: "opening state: ",
+		},
+		{
+			name: "key_path_taken",
+			prepare: func(t *testing.T, dir string) string {
+				t.Helper()
+
+				require.NoError(t, os.Mkdir(filepath.Join(dir, "key.pem"), 0o700))
+
+				return dir
+			},
+			wantError: "tls certificate: ",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			states, tlsCert, err := openState(test.prepare(t, t.TempDir()))
+			if test.wantError != "" {
+				require.ErrorContains(t, err, test.wantError)
+				return
+			}
+
+			require.NoError(t, err)
+			assert.False(t, states.HasAdmin())
+			assert.NotEmpty(t, tlsCert.Certificate)
+		})
+	}
+}
+
+func TestOptionalServers(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		proxyAddr    string
+		tlsProxyAddr string
+	}{
+		{
+			name: "none",
+		},
+		{
+			name:      "http_proxy",
+			proxyAddr: ":8080",
+		},
+		{
+			name:         "both",
+			proxyAddr:    ":8080",
+			tlsProxyAddr: ":8443",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			states, err := store.Open(filepath.Join(t.TempDir(), "state.json"))
+			require.NoError(t, err)
+
+			srvs := &servers{}
+			optionalServers(srvs, test.proxyAddr, test.tlsProxyAddr, states, arp.New(os.DevNull))
+
+			assert.Equal(t, test.proxyAddr != "", srvs.proxy != nil)
+			assert.Equal(t, test.tlsProxyAddr != "", srvs.tlsProxy != nil)
+			assert.Equal(t, test.tlsProxyAddr, srvs.tlsProxyAddr)
+
+			if srvs.proxy != nil {
+				assert.Equal(t, test.proxyAddr, srvs.proxy.Addr)
+				assert.NotZero(t, srvs.proxy.ReadHeaderTimeout)
+			}
+		})
+	}
+}
+
 func TestVCSTime(t *testing.T) {
 	t.Parallel()
 
