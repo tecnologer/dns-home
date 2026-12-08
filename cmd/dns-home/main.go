@@ -154,7 +154,7 @@ func serve(ctx context.Context, cmd *cli.Command) error {
 
 	states, tlsCert, err := openState(dir)
 	if err != nil {
-		return err
+		return fmt.Errorf("serve: %w", err)
 	}
 
 	neigh := arp.New("/proc/net/arp")
@@ -292,11 +292,11 @@ func (srvs *servers) run(ctx context.Context, dnsAddr, httpsAddr string) error {
 	cancel()
 	srvs.shutdown(context.WithoutCancel(ctx))
 
-	if errors.Is(err, http.ErrServerClosed) {
+	if err == nil || errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
 
-	return err
+	return fmt.Errorf("serving: %w", err)
 }
 
 // shutdown stops every server, giving open connections up to shutdownTimeout to finish.

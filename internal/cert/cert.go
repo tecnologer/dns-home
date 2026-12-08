@@ -37,7 +37,7 @@ func LoadOrCreate(dir string) (tls.Certificate, string, error) {
 
 	certPEM, keyPEM, err := newSelfSigned()
 	if err != nil {
-		return tls.Certificate{}, "", err
+		return tls.Certificate{}, "", fmt.Errorf("generating a self-signed certificate: %w", err)
 	}
 
 	if err := os.WriteFile(keyPath, keyPEM, 0o600); err != nil {

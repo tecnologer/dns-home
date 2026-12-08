@@ -108,7 +108,7 @@ func updateUnits(stateDir string) map[string]string {
 
 func Install(ctx context.Context, cmd *cli.Command) error {
 	if err := RequireRoot(); err != nil {
-		return err
+		return fmt.Errorf("install: %w", err)
 	}
 
 	stateDir := cmd.String("state-dir")
@@ -117,12 +117,12 @@ func Install(ctx context.Context, cmd *cli.Command) error {
 
 	httpsPort, err := validateInstallFlags(stateDir, addrs)
 	if err != nil {
-		return err
+		return fmt.Errorf("install: %w", err)
 	}
 
 	err = preflight(ctx, addrs)
 	if err != nil {
-		return err
+		return fmt.Errorf("install: %w", err)
 	}
 
 	err = copySelf()
@@ -132,7 +132,7 @@ func Install(ctx context.Context, cmd *cli.Command) error {
 
 	err = prepareStateDir(ctx, stateDir)
 	if err != nil {
-		return err
+		return fmt.Errorf("preparing %s: %w", stateDir, err)
 	}
 
 	unit := fmt.Sprintf(unitTemplate, User, BinPath, stateDir, addrs.HTTPS, addrs.HTTP, addrs.Proxy, addrs.TLSProxy)
@@ -150,7 +150,7 @@ func Install(ctx context.Context, cmd *cli.Command) error {
 	for _, args := range [][]string{{"daemon-reload"}, {"enable", Name}, {"restart", Name}, {"enable", "--now", updatePathUnit}} {
 		err = RunCmd(ctx, "systemctl", args...)
 		if err != nil {
-			return err
+			return fmt.Errorf("enabling the service: %w", err)
 		}
 	}
 
@@ -180,7 +180,7 @@ func validateInstallFlags(stateDir string, addrs Addrs) (string, error) {
 
 	for _, lis := range optionalListeners(addrs) {
 		if err := validOptionalAddr(lis); err != nil {
-			return "", err
+			return "", fmt.Errorf("optional listener: %w", err)
 		}
 	}
 
@@ -205,7 +205,7 @@ func validOptionalAddr(lis Listener) error {
 func preflight(ctx context.Context, addrs Addrs) error {
 	if isActive(ctx, Name) {
 		if err := RunCmd(ctx, "systemctl", "stop", Name); err != nil {
-			return err
+			return fmt.Errorf("stopping the running service: %w", err)
 		}
 	}
 
@@ -261,7 +261,7 @@ func reportInstalled(ctx context.Context, stateDir, httpsPort string) {
 
 func Uninstall(ctx context.Context, cmd *cli.Command) error {
 	if err := RequireRoot(); err != nil {
-		return err
+		return fmt.Errorf("uninstall: %w", err)
 	}
 
 	_ = RunCmd(ctx, "systemctl", "disable", "--now", updatePathUnit)
@@ -274,7 +274,7 @@ func Uninstall(ctx context.Context, cmd *cli.Command) error {
 	}
 
 	if err := RunCmd(ctx, "systemctl", "daemon-reload"); err != nil {
-		return err
+		return fmt.Errorf("reloading systemd: %w", err)
 	}
 
 	if err := os.Remove(resolvedDropIn); err == nil {
@@ -381,7 +381,7 @@ func ensureUser(ctx context.Context) (int, int, error) {
 	usr, err := user.Lookup(User)
 	if err != nil {
 		if err := RunCmd(ctx, "useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", User); err != nil {
-			return 0, 0, err
+			return 0, 0, fmt.Errorf("creating user %s: %w", User, err)
 		}
 
 		if usr, err = user.Lookup(User); err != nil {

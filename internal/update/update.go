@@ -68,11 +68,11 @@ func Run(ctx context.Context, cmd *cli.Command) error {
 
 	rel, err := fetchRelease(ctx, tag, version)
 	if err != nil {
-		return err
+		return fmt.Errorf("fetching %s: %w", tag, err)
 	}
 
 	if err := swapBinary(ctx, rel.bin, version); err != nil {
-		return err
+		return fmt.Errorf("installing %s: %w", tag, err)
 	}
 
 	_, _ = fmt.Fprintf(os.Stdout, "updated %s -> %s\n", version, rel.tag)
@@ -93,7 +93,7 @@ func fetchRelease(ctx context.Context, tag, version string) (release, error) {
 	files := map[string][]byte{"checksums.txt": nil, "checksums.txt.sig": nil, asset: nil}
 	for name := range files {
 		if files[name], err = download(ctx, base+name, version); err != nil {
-			return release{}, err
+			return release{}, fmt.Errorf("downloading %s: %w", name, err)
 		}
 	}
 
@@ -185,7 +185,7 @@ func verifyRelease(pub ed25519.PublicKey, sums, sig []byte, asset string, bin []
 func LatestRelease(ctx context.Context, version string) (string, error) {
 	body, err := download(ctx, fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repo), version)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("asking GitHub for the latest release: %w", err)
 	}
 
 	var rel struct {

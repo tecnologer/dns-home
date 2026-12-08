@@ -79,22 +79,22 @@ func TestValidateInstallFlagsRejects(t *testing.T) {
 		{
 			name:    "http_without_port",
 			addrs:   Addrs{HTTPS: ":8443", HTTP: "8080"},
-			wantErr: `invalid --http-addr "8080", expected something like :8080, or --http-addr= to turn it off`,
+			wantErr: `optional listener: invalid --http-addr "8080", expected something like :8080, or --http-addr= to turn it off`,
 		},
 		{
 			name:    "http_with_percent",
 			addrs:   Addrs{HTTPS: ":8443", HTTP: "%x:8080"},
-			wantErr: `invalid --http-addr "%x:8080", expected something like :8080, or --http-addr= to turn it off`,
+			wantErr: `optional listener: invalid --http-addr "%x:8080", expected something like :8080, or --http-addr= to turn it off`,
 		},
 		{
 			name:    "proxy_without_port",
 			addrs:   Addrs{HTTPS: ":8443", Proxy: "80"},
-			wantErr: `invalid --proxy-addr "80", expected something like :80, or --proxy-addr= to turn it off`,
+			wantErr: `optional listener: invalid --proxy-addr "80", expected something like :80, or --proxy-addr= to turn it off`,
 		},
 		{
 			name:    "tls_proxy_without_port",
 			addrs:   Addrs{HTTPS: ":8443", TLSProxy: "443"},
-			wantErr: `invalid --tls-proxy-addr "443", expected something like :443, or --tls-proxy-addr= to turn it off`,
+			wantErr: `optional listener: invalid --tls-proxy-addr "443", expected something like :443, or --tls-proxy-addr= to turn it off`,
 		},
 	}
 

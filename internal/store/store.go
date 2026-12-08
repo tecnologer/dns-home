@@ -320,7 +320,7 @@ func writeAtomic(path string, state State) error {
 	defer func() { _ = os.Remove(file.Name()) }() // no-op after a successful rename
 
 	if err := writeDurably(file, data); err != nil {
-		return err
+		return fmt.Errorf("writing %s: %w", file.Name(), err)
 	}
 
 	if err := os.Rename(file.Name(), path); err != nil {
