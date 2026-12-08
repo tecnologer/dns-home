@@ -52,6 +52,14 @@ func TestLoadOrCreateRejects(t *testing.T) {
 	assert.ErrorContains(t, err, "writing key: ")
 }
 
+func TestLocalAddrToward(t *testing.T) {
+	t.Parallel()
+
+	addr, err := localAddrToward(t.Context(), "127.0.0.1:53")
+	require.NoError(t, err)
+	assert.Equal(t, "127.0.0.1", addr.String(), "the source address the kernel picks for that route")
+}
+
 func TestFirstLANIPv4(t *testing.T) {
 	t.Parallel()
 

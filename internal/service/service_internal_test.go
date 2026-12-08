@@ -236,6 +236,17 @@ func TestPurgeRemovesStateDirectory(t *testing.T) {
 	assert.NoDirExists(t, dir)
 }
 
+func TestUpdateUnitsWatchTheTrigger(t *testing.T) {
+	t.Parallel()
+
+	units := updateUnits("/var/lib/dns-home")
+	trigger := "/var/lib/dns-home/" + updateTriggerName
+
+	assert.Contains(t, units[updatePathUnitPath], "PathExists="+trigger)
+	assert.Contains(t, units[updateServiceUnitPath], "ExecStartPre=/bin/rm -f "+trigger, "removed first, or the path unit fires again")
+	assert.Contains(t, units[updateServiceUnitPath], "ExecStart="+BinPath+" update")
+}
+
 func TestRunCmd(t *testing.T) {
 	t.Parallel()
 

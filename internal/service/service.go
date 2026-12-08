@@ -22,15 +22,21 @@ import (
 )
 
 const (
-	BinPath        = "/usr/local/bin/dns-home"
-	unitPath       = "/etc/systemd/system/dns-home.service"
-	resolvedDropIn = "/etc/systemd/resolved.conf.d/dns-home.conf"
-	resolvConf     = "/etc/resolv.conf"
-	Name           = "dns-home"
-	User           = "dns-home"
-	unsafePathChar = " \t\n\"'%\\"
-	certWaitTries  = 20
-	certWaitGap    = 500 * time.Millisecond
+	BinPath  = "/usr/local/bin/dns-home"
+	unitPath = "/etc/systemd/system/dns-home.service"
+	// The web UI can't replace the binary, so it creates updateTriggerName in the state dir;
+	// the path unit sees it and starts the update unit, which runs `dns-home update` as root.
+	updatePathUnitPath    = "/etc/systemd/system/dns-home-update.path"
+	updateServiceUnitPath = "/etc/systemd/system/dns-home-update.service"
+	updatePathUnit        = "dns-home-update.path"
+	updateTriggerName     = "update-requested"
+	resolvedDropIn        = "/etc/systemd/resolved.conf.d/dns-home.conf"
+	resolvConf            = "/etc/resolv.conf"
+	Name                  = "dns-home"
+	User                  = "dns-home"
+	unsafePathChar        = " \t\n\"'%\\"
+	certWaitTries         = 20
+	certWaitGap           = 500 * time.Millisecond
 )
 
 const unitTemplate = `[Unit]
@@ -58,6 +64,47 @@ NoNewPrivileges=yes
 [Install]
 WantedBy=multi-user.target
 `
+
+const updatePathTemplate = `[Unit]
+Description=Start a dns-home update when the web UI asks for one
+
+[Path]
+PathExists=%[1]s
+Unit=dns-home-update.service
+
+[Install]
+WantedBy=multi-user.target
+`
+
+// The trigger is removed first: while it exists, the path unit would start the update again.
+const updateServiceTemplate = `[Unit]
+Description=Update dns-home to the latest release
+
+[Service]
+Type=oneshot
+ExecStartPre=/bin/rm -f %[1]s
+ExecStart=%[2]s update
+`
+
+// UpdateTrigger returns the file the web UI creates to start an update, or "" when install
+// didn't set up the unit that watches for it.
+func UpdateTrigger(stateDir string) string {
+	if _, err := os.Stat(updatePathUnitPath); err != nil {
+		return ""
+	}
+
+	return filepath.Join(stateDir, updateTriggerName)
+}
+
+// updateUnits returns the update units' contents by path.
+func updateUnits(stateDir string) map[string]string {
+	trigger := filepath.Join(stateDir, updateTriggerName)
+
+	return map[string]string{
+		updatePathUnitPath:    fmt.Sprintf(updatePathTemplate, trigger),
+		updateServiceUnitPath: fmt.Sprintf(updateServiceTemplate, trigger, BinPath),
+	}
+}
 
 func Install(ctx context.Context, cmd *cli.Command) error {
 	if err := RequireRoot(); err != nil {
@@ -90,12 +137,17 @@ func Install(ctx context.Context, cmd *cli.Command) error {
 
 	unit := fmt.Sprintf(unitTemplate, User, BinPath, stateDir, addrs.HTTPS, addrs.HTTP, addrs.Proxy, addrs.TLSProxy)
 
-	err = os.WriteFile(unitPath, []byte(unit), 0o644)
-	if err != nil {
-		return fmt.Errorf("writing %s: %w", unitPath, err)
+	units := updateUnits(stateDir)
+	units[unitPath] = unit
+
+	for path, content := range units {
+		err = os.WriteFile(path, []byte(content), 0o644)
+		if err != nil {
+			return fmt.Errorf("writing %s: %w", path, err)
+		}
 	}
 
-	for _, args := range [][]string{{"daemon-reload"}, {"enable", Name}, {"restart", Name}} {
+	for _, args := range [][]string{{"daemon-reload"}, {"enable", Name}, {"restart", Name}, {"enable", "--now", updatePathUnit}} {
 		err = RunCmd(ctx, "systemctl", args...)
 		if err != nil {
 			return err
@@ -195,14 +247,16 @@ func prepareStateDir(ctx context.Context, stateDir string) error {
 }
 
 func reportInstalled(ctx context.Context, stateDir, httpsPort string) {
+	lanIP := cert.LANIP(ctx)
+
 	_, _ = fmt.Fprintf(os.Stdout, "\ndns-home is installed and will start on every boot.\n\n")
-	_, _ = fmt.Fprintf(os.Stdout, "Finish setup at: https://%s/setup\n", net.JoinHostPort(cert.LANIP(), httpsPort))
+	_, _ = fmt.Fprintf(os.Stdout, "Finish setup at: https://%s/setup\n", net.JoinHostPort(lanIP, httpsPort))
 
 	if fp := waitForFingerprint(ctx, filepath.Join(stateDir, "cert.pem")); fp != "" {
 		_, _ = fmt.Fprintf(os.Stdout, "Your browser will warn about the self-signed certificate. Its SHA-256 fingerprint is:\n  %s\n", fp)
 	}
 
-	_, _ = fmt.Fprintf(os.Stdout, "\nThen point your router's DHCP DNS server setting to %s.\n", cert.LANIP())
+	_, _ = fmt.Fprintf(os.Stdout, "\nThen point your router's DHCP DNS server setting to %s.\n", lanIP)
 }
 
 func Uninstall(ctx context.Context, cmd *cli.Command) error {
@@ -210,9 +264,10 @@ func Uninstall(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 
+	_ = RunCmd(ctx, "systemctl", "disable", "--now", updatePathUnit)
 	_ = RunCmd(ctx, "systemctl", "disable", "--now", Name)
 
-	for _, path := range []string{unitPath, BinPath, BinPath + ".old"} {
+	for _, path := range []string{unitPath, updatePathUnitPath, updateServiceUnitPath, BinPath, BinPath + ".old"} {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("removing %s: %w", path, err)
 		}

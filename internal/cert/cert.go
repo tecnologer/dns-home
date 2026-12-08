@@ -1,6 +1,7 @@
 package cert
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -13,6 +14,7 @@ import (
 	"fmt"
 	"math/big"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -125,9 +127,37 @@ func localIPs() []net.IP {
 	return ips
 }
 
-// LANIP returns the first non-loopback IPv4 address, for printing URLs.
-func LANIP() string {
+// routeProbe is any address outside the LAN, so the route to it is the default route. It's
+// TEST-NET-1 (RFC 5737): never contacted, since connecting a UDP socket sends nothing.
+const routeProbe = "192.0.2.1:53"
+
+// LANIP returns this machine's IPv4 address on the network its default route uses, the one
+// the router is on, for printing URLs and telling the user what to give the router. Without a
+// default route it falls back to the first LAN-looking address. The first address alone isn't
+// enough: Docker bridges are often listed before the real network card.
+func LANIP(ctx context.Context) string {
+	if addr, err := localAddrToward(ctx, routeProbe); err == nil && addr.Is4() && !addr.IsLoopback() {
+		return addr.String()
+	}
+
 	return firstLANIPv4(localIPs())
+}
+
+// localAddrToward returns the source address the kernel would use to reach target.
+func localAddrToward(ctx context.Context, target string) (netip.Addr, error) {
+	conn, err := (&net.Dialer{}).DialContext(ctx, "udp4", target)
+	if err != nil {
+		return netip.Addr{}, fmt.Errorf("finding the route to %s: %w", target, err)
+	}
+
+	defer func() { _ = conn.Close() }()
+
+	addrPort, err := netip.ParseAddrPort(conn.LocalAddr().String())
+	if err != nil {
+		return netip.Addr{}, fmt.Errorf("reading the local address: %w", err)
+	}
+
+	return addrPort.Addr().Unmap(), nil
 }
 
 // firstLANIPv4 returns the first IPv4 address in ips that is neither loopback nor link-local, or "localhost".
