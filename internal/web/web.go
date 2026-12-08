@@ -41,6 +41,7 @@ const (
 	globalFailLimit   = 20
 	globalLimiterKey  = "*"
 	updateCheckEvery  = 24 * time.Hour
+	updateRetryEvery  = 10 * time.Minute // after a failed check, e.g. the network not up yet at boot
 	genericLoginError = "Invalid password or authenticator code."
 	totpIssuer        = "dns-home"
 	titleSignIn       = "Sign in"
@@ -138,18 +139,23 @@ func (web *Web) Handler() http.Handler {
 	return secureHeaders(http.NewCrossOriginProtection().Handler(mux))
 }
 
-// CheckUpdates refreshes the latest release tag once a day for the settings page.
+// CheckUpdates refreshes the latest release tag once a day for the settings page, and
+// sooner after a failed check.
 func (web *Web) CheckUpdates(ctx context.Context) {
 	for {
+		wait := updateRetryEvery
+
 		tag, err := web.latestRelease(ctx, web.version)
 		if err == nil {
 			web.latest.Store(tag)
+
+			wait = updateCheckEvery
 		}
 
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(updateCheckEvery):
+		case <-time.After(wait):
 		}
 	}
 }
