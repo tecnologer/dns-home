@@ -32,6 +32,7 @@ const (
 	lockoutDoubles = 4 // 1m, 2m, 4m, 8m, then capped at 15m
 	limiterPruneAt = 1024
 	failureMemory  = 24 * time.Hour
+	trustFor       = 30 * 24 * time.Hour
 	sessionIDBytes = 32
 )
 
@@ -112,10 +113,12 @@ func CheckTOTP(secret, code string, now time.Time, lastStep int64) (int64, bool)
 }
 
 // Limiter locks a key (client IP, or "*" for all clients) after repeated failures,
-// doubling the lockout from 1 minute up to 15 minutes.
+// doubling the lockout from 1 minute up to 15 minutes. It also remembers the keys
+// that signed in recently, so the caller can spare them the "*" lockout.
 type Limiter struct {
-	mu sync.Mutex
-	m  map[string]*failures
+	mu      sync.Mutex
+	m       map[string]*failures
+	trusted map[string]time.Time // key → last successful sign-in
 }
 
 type failures struct {
@@ -125,7 +128,7 @@ type failures struct {
 }
 
 func NewLimiter() *Limiter {
-	return &Limiter{m: map[string]*failures{}}
+	return &Limiter{m: map[string]*failures{}, trusted: map[string]time.Time{}}
 }
 
 func (lim *Limiter) Wait(key string, now time.Time) time.Duration {
@@ -139,10 +142,68 @@ func (lim *Limiter) Wait(key string, now time.Time) time.Duration {
 	return 0
 }
 
+// Attempt counts an attempt against every key in limits (key → threshold) before it is
+// checked, under one lock, so concurrent attempts can't all slip past the threshold.
+// If any key is locked it returns how long to wait and counts nothing.
+// A successful attempt should be followed by Reset.
+func (lim *Limiter) Attempt(limits map[string]int, now time.Time) time.Duration {
+	lim.mu.Lock()
+	defer lim.mu.Unlock()
+
+	var wait time.Duration
+
+	for key := range limits {
+		if entry := lim.m[key]; entry != nil && now.Before(entry.until) {
+			wait = max(wait, entry.until.Sub(now))
+		}
+	}
+
+	if wait > 0 {
+		return wait
+	}
+
+	for key, threshold := range limits {
+		lim.record(key, threshold, now)
+	}
+
+	return 0
+}
+
+// Trust records that key signed in successfully at now.
+// ponytail: never pruned; only the admin's own addresses get here.
+func (lim *Limiter) Trust(key string, now time.Time) {
+	lim.mu.Lock()
+	defer lim.mu.Unlock()
+
+	lim.trusted[key] = now
+}
+
+// Trusted reports whether key signed in successfully within the last 30 days.
+func (lim *Limiter) Trusted(key string, now time.Time) bool {
+	lim.mu.Lock()
+	defer lim.mu.Unlock()
+
+	last, found := lim.trusted[key]
+
+	return found && now.Sub(last) <= trustFor
+}
+
 func (lim *Limiter) Fail(key string, threshold int, now time.Time) {
 	lim.mu.Lock()
 	defer lim.mu.Unlock()
 
+	lim.record(key, threshold, now)
+}
+
+func (lim *Limiter) Reset(key string) {
+	lim.mu.Lock()
+	defer lim.mu.Unlock()
+
+	delete(lim.m, key)
+}
+
+// record counts a failure for key; lim.mu must be held.
+func (lim *Limiter) record(key string, threshold int, now time.Time) {
 	if len(lim.m) > limiterPruneAt {
 		for other, entry := range lim.m {
 			if now.Sub(entry.last) > failureMemory {
@@ -165,13 +226,6 @@ func (lim *Limiter) Fail(key string, threshold int, now time.Time) {
 	}
 }
 
-func (lim *Limiter) Reset(key string) {
-	lim.mu.Lock()
-	defer lim.mu.Unlock()
-
-	delete(lim.m, key)
-}
-
 const (
 	SessionCookie = "__Host-session"
 	sessionMaxAge = 12 * time.Hour
@@ -181,8 +235,9 @@ const (
 
 // Sessions are kept in memory only; a restart logs everyone out.
 type Sessions struct {
-	mu sync.Mutex
-	m  map[string]session
+	mu    sync.Mutex
+	m     map[string]session
+	epoch uint64 // bumped by Clear
 }
 
 type session struct{ created, seen time.Time }
@@ -192,22 +247,31 @@ func NewSessions() *Sessions {
 }
 
 func (store *Sessions) Create(now time.Time) string {
-	buf := make([]byte, sessionIDBytes)
-	_, _ = rand.Read(buf) // never fails since Go 1.24
-	sessionID := base64.RawURLEncoding.EncodeToString(buf)
-
 	store.mu.Lock()
 	defer store.mu.Unlock()
 
-	for other, sess := range store.m {
-		if sess.expired(now) {
-			delete(store.m, other)
-		}
+	return store.add(now)
+}
+
+// Epoch changes on every Clear. Read it before checking credentials and pass it to
+// CreateSince, so a Clear in between (a password change) refuses the session.
+func (store *Sessions) Epoch() uint64 {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+
+	return store.epoch
+}
+
+// CreateSince creates a session only if Clear hasn't run since epoch was read.
+func (store *Sessions) CreateSince(now time.Time, epoch uint64) (string, bool) {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+
+	if store.epoch != epoch {
+		return "", false
 	}
 
-	store.m[sessionID] = session{created: now, seen: now}
-
-	return sessionID
+	return store.add(now), true
 }
 
 func (store *Sessions) Valid(sessionID string, now time.Time) bool {
@@ -241,7 +305,25 @@ func (store *Sessions) Clear() {
 	store.mu.Lock()
 	defer store.mu.Unlock()
 
+	store.epoch++
 	clear(store.m)
+}
+
+// add creates a session and drops expired ones; store.mu must be held.
+func (store *Sessions) add(now time.Time) string {
+	buf := make([]byte, sessionIDBytes)
+	_, _ = rand.Read(buf) // never fails since Go 1.24
+	sessionID := base64.RawURLEncoding.EncodeToString(buf)
+
+	for other, sess := range store.m {
+		if sess.expired(now) {
+			delete(store.m, other)
+		}
+	}
+
+	store.m[sessionID] = session{created: now, seen: now}
+
+	return sessionID
 }
 
 func (sess session) expired(now time.Time) bool {

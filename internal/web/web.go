@@ -238,7 +238,7 @@ func (web *Web) render(writer http.ResponseWriter, status int, name string, data
 	_, _ = buf.WriteTo(writer)
 }
 
-func (web *Web) startSession(writer http.ResponseWriter, req *http.Request) {
+func (web *Web) startSession(writer http.ResponseWriter, req *http.Request, sessionID string) {
 	old, err := req.Cookie(auth.SessionCookie)
 	if err == nil {
 		web.sess.Delete(old.Value) // rotate: never reuse a pre-login session id
@@ -246,7 +246,7 @@ func (web *Web) startSession(writer http.ResponseWriter, req *http.Request) {
 
 	http.SetCookie(writer, &http.Cookie{
 		Name:     auth.SessionCookie,
-		Value:    web.sess.Create(time.Now()),
+		Value:    sessionID,
 		Path:     "/",
 		Secure:   true,
 		HttpOnly: true,
@@ -267,6 +267,7 @@ func (web *Web) loginGet(writer http.ResponseWriter, req *http.Request) {
 
 func (web *Web) loginPost(writer http.ResponseWriter, req *http.Request) {
 	client := clientIP(req).String()
+	epoch := web.sess.Epoch() // before the credentials are read, so a password change in between wins
 
 	err := web.verifyCredentials(client, req.PostFormValue("password"), req.PostFormValue("code"))
 	if err != nil {
@@ -274,8 +275,16 @@ func (web *Web) loginPost(writer http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	sessionID, created := web.sess.CreateSince(time.Now(), epoch)
+	if !created {
+		slog.Warn("web: login raced a password change", "client", client)
+		web.renderLogin(writer, req, loginErrorStatus(errBadLogin), loginErrorMessage(errBadLogin), req.PostFormValue("next"), req.PostFormValue("form"))
+
+		return
+	}
+
 	slog.Info("web: login", "client", client)
-	web.startSession(writer, req)
+	web.startSession(writer, req, sessionID)
 
 	if web.store.Snapshot().SetupPending {
 		http.Redirect(writer, req, "/setup/mode?resumed=1", http.StatusSeeOther)
@@ -290,16 +299,21 @@ func (web *Web) loginPost(writer http.ResponseWriter, req *http.Request) {
 func (web *Web) verifyCredentials(client, password, code string) error {
 	now := time.Now()
 
-	if wait := max(web.lim.Wait(client, now), web.lim.Wait(globalLimiterKey, now)); wait > 0 {
+	// Counted before the slow check, so a burst of parallel attempts can't exceed the limits.
+	// An address that signed in before is spared the global lockout, so other clients
+	// can't keep the admin out; it still has its own per-IP limit.
+	limits := map[string]int{client: ipFailThreshold}
+	if !web.lim.Trusted(client, now) {
+		limits[globalLimiterKey] = globalFailLimit
+	}
+
+	if wait := web.lim.Attempt(limits, now); wait > 0 {
 		return fmt.Errorf("too many failed attempts, try again in %s", wait.Round(time.Second))
 	}
 
 	fail := func() error {
-		web.lim.Fail(client, ipFailThreshold, now)
-		web.lim.Fail(globalLimiterKey, globalFailLimit, now)
 		slog.Warn("web: failed login", "client", client)
-
-		return errBadLogin
+		return errBadLogin // already counted by Attempt
 	}
 
 	// Verify outside the store lock: argon2 takes ~0.5s on a Pi and DNS reads must not wait.
@@ -328,6 +342,7 @@ func (web *Web) verifyCredentials(client, password, code string) error {
 
 	web.lim.Reset(client)
 	web.lim.Reset(globalLimiterKey)
+	web.lim.Trust(client, now)
 
 	return nil
 }
@@ -943,7 +958,7 @@ func (web *Web) passwordPost(writer http.ResponseWriter, req *http.Request) {
 
 	slog.Info("web: password changed", "client", clientIP(req))
 	web.sess.Clear()
-	web.startSession(writer, req)
+	web.startSession(writer, req, web.sess.Create(time.Now()))
 	http.Redirect(writer, req, "/settings?saved=password", http.StatusSeeOther)
 }
 

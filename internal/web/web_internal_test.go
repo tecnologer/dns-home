@@ -19,7 +19,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -715,6 +717,94 @@ func TestWebLoginLockout(t *testing.T) {
 	assert.Contains(t, body, "too many failed attempts")
 }
 
+func TestWebLoginLockoutConcurrent(t *testing.T) {
+	t.Parallel()
+
+	web := startWeb(t)
+	web.setupAdmin()
+	web.post("/logout", nil)
+
+	const burst = 30
+
+	form := url.Values{"password": {"wrong password!"}, "code": {"000000"}}.Encode()
+	start := make(chan struct{})
+	statuses := make(chan int, burst)
+
+	var wait sync.WaitGroup
+	for range burst {
+		wait.Go(func() {
+			<-start
+
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, web.base+"/login", strings.NewReader(form))
+			if err != nil {
+				statuses <- 0
+				return
+			}
+
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+			resp, err := web.client.Do(req)
+			if err != nil {
+				statuses <- 0
+				return
+			}
+
+			_ = resp.Body.Close()
+			statuses <- resp.StatusCode
+		})
+	}
+
+	close(start)
+	wait.Wait()
+	close(statuses)
+
+	counts := map[int]int{}
+	for status := range statuses {
+		counts[status]++
+	}
+
+	assert.LessOrEqual(t, counts[http.StatusUnauthorized], ipFailThreshold, "a burst must not evaluate more than the per-IP limit")
+	evaluatedOrLocked := counts[http.StatusUnauthorized] + counts[http.StatusTooManyRequests]
+	assert.Equal(t, burst, evaluatedOrLocked, "every request is either evaluated or locked out: %v", counts)
+}
+
+// Other clients can keep the global lockout on, but an address the admin has signed in
+// from before still gets in; an unknown one is still refused.
+func TestWebLoginGlobalLockoutTrustedClient(t *testing.T) {
+	t.Parallel()
+
+	web := startWeb(t)
+	secret := web.setupAdmin()
+	web.post("/logout", nil)
+
+	// The first login uses step, the second step+1: both stay valid if the clock crosses a step.
+	step := time.Now().Unix() / int64(totpStep/time.Second)
+
+	require.NoError(t, web.ui.store.Update(func(state *store.State) error {
+		state.Admin.LastTOTPStep = step - 1
+		return nil
+	}))
+
+	resp, _ := web.post("/login", url.Values{"password": {testPassword}, "code": {stepCode(t, secret, step)}})
+	require.Equal(t, "/", resp.Request.URL.Path, "the admin signs in once from this address")
+	web.post("/logout", nil)
+
+	handler := web.ui.Handler()
+	cheapFailure := url.Values{"password": {strings.Repeat("x", maxPasswordLen+1)}, "code": {"000000"}}
+
+	for client := range globalFailLimit {
+		remoteAddr := "192.0.2." + strconv.Itoa(client/ipFailThreshold+1) + ":1234"
+		require.Equal(t, http.StatusUnauthorized, postFrom(t, handler, remoteAddr, cheapFailure))
+	}
+
+	valid := url.Values{"password": {testPassword}, "code": {stepCode(t, secret, step+1)}}
+	assert.Equal(t, http.StatusTooManyRequests, postFrom(t, handler, "198.51.100.1:1234", valid), "an unknown address stays locked out")
+
+	resp, _ = web.post("/login", valid)
+	assert.Equal(t, http.StatusOK, resp.StatusCode, "the admin's address gets in despite the global lockout")
+	assert.Equal(t, "/", resp.Request.URL.Path)
+}
+
 func startWeb(t *testing.T) *webClient {
 	t.Helper()
 
@@ -901,4 +991,25 @@ func testPNG(t *testing.T, width, height int) []byte {
 	require.NoError(t, png.Encode(&buf, img))
 
 	return buf.Bytes()
+}
+
+// postFrom posts form straight to handler as if it came from remoteAddr, and returns the status.
+func postFrom(t *testing.T, handler http.Handler, remoteAddr string, form url.Values) int {
+	t.Helper()
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "https://dns-home.test/login", strings.NewReader(form.Encode()))
+	req.RemoteAddr = remoteAddr
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, req)
+
+	return recorder.Code
+}
+
+// stepCode returns the TOTP code for a 30s step.
+func stepCode(t *testing.T, secret string, step int64) string {
+	t.Helper()
+
+	return mustCode(t, secret, time.Unix(step*int64(totpStep/time.Second), 0))
 }

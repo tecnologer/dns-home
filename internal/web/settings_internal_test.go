@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tecnologer/dns-home/internal/resolver"
+	"github.com/tecnologer/dns-home/internal/store"
 )
 
 const newPassword = "another long password"
@@ -506,6 +507,64 @@ func TestWebPasswordChangeSignsOutOtherSessions(t *testing.T) {
 
 	resp, _ = other.get("/")
 	assert.Equal(t, "/login", resp.Request.URL.Path)
+}
+
+// A login with the old password that races a password change must not get a session that
+// outlives the change.
+func TestWebPasswordChangeRacingLogin(t *testing.T) {
+	t.Parallel()
+
+	web := startWeb(t)
+	secret := web.setupAdmin()
+	attacker := web.withSession("none")
+
+	// The change uses step, the login step+1: both stay valid if the clock crosses a step.
+	step := time.Now().Unix() / int64(totpStep/time.Second)
+
+	require.NoError(t, web.ui.store.Update(func(state *store.State) error {
+		state.Admin.LastTOTPStep = step - 1
+		return nil
+	}))
+
+	form := url.Values{
+		"current":  {testPassword},
+		"code":     {mustCode(t, secret, time.Unix(step*int64(totpStep/time.Second), 0))},
+		"password": {newPassword},
+		"confirm":  {newPassword},
+	}.Encode()
+	changed := make(chan error, 1)
+
+	go func() {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, web.base+"/settings/password", strings.NewReader(form))
+		if err != nil {
+			changed <- err
+			return
+		}
+
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+		resp, err := web.client.Do(req)
+		if err == nil {
+			err = resp.Body.Close()
+		}
+
+		changed <- err
+	}()
+
+	// Once the change has used its code it is hashing the new password: log in now.
+	require.Eventually(t, func() bool {
+		return web.ui.store.Snapshot().Admin.LastTOTPStep == step
+	}, 5*time.Second, time.Millisecond)
+
+	attacker.post("/login", url.Values{
+		"password": {testPassword},
+		"code":     {mustCode(t, secret, time.Unix((step+1)*int64(totpStep/time.Second), 0))},
+	})
+	require.NoError(t, <-changed)
+	require.False(t, web.ui.hash.Verify(testPassword, web.ui.store.Snapshot().Admin.PasswordHash), "the change must have happened")
+
+	resp, _ := attacker.get("/session")
+	assert.NotEqual(t, http.StatusNoContent, resp.StatusCode, "a session from the old password must not survive the change")
 }
 
 func TestWebPasswordChangeRejects(t *testing.T) {

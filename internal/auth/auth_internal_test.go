@@ -337,6 +337,185 @@ func TestLimiterPrunesStaleClients(t *testing.T) {
 	}
 }
 
+func TestLimiterAttempt(t *testing.T) {
+	t.Parallel()
+
+	now := time.Unix(1_700_000_000, 0)
+	limits := map[string]int{"10.0.0.1": 5, "*": 20}
+
+	tests := []struct {
+		name           string
+		ipFailures     int
+		globalFailures int
+		attempts       int           // Attempt calls before the one checked
+		checkAt        time.Duration // after now
+		wantWait       time.Duration
+	}{
+		{
+			name:     "unlocked",
+			wantWait: 0,
+		},
+		{
+			name:     "counts_each_attempt",
+			attempts: 5,
+			wantWait: time.Minute,
+		},
+		{
+			name:       "ip_locked",
+			ipFailures: 5,
+			wantWait:   time.Minute,
+		},
+		{
+			name:       "last_nanosecond_of_lockout",
+			ipFailures: 5,
+			checkAt:    time.Minute - time.Nanosecond,
+			wantWait:   time.Nanosecond,
+		},
+		{
+			name:           "global_locked",
+			globalFailures: 20,
+			wantWait:       time.Minute,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			lim := NewLimiter()
+			for range test.ipFailures {
+				lim.Fail("10.0.0.1", 5, now)
+			}
+
+			for range test.globalFailures {
+				lim.Fail("*", 20, now)
+			}
+
+			for range test.attempts {
+				lim.Attempt(limits, now)
+			}
+
+			assert.Equal(t, test.wantWait, lim.Attempt(limits, now.Add(test.checkAt)))
+		})
+	}
+}
+
+// While one key is locked, attempts count against none of them: a locked-out client
+// must not push the global counter, and a global lockout must not lock its clients.
+func TestLimiterAttemptRefusedCountsNothing(t *testing.T) {
+	t.Parallel()
+
+	now := time.Unix(1_700_000_000, 0)
+	limits := map[string]int{"10.0.0.1": 5, "*": 20}
+
+	lim := NewLimiter()
+	for range 4 {
+		lim.Fail("10.0.0.1", 5, now)
+	}
+
+	for range 20 {
+		lim.Fail("*", 20, now)
+	}
+
+	for range 10 {
+		require.Positive(t, lim.Attempt(limits, now), "the global lockout refuses the attempt")
+	}
+
+	lim.Reset("*")
+	assert.Zero(t, lim.Attempt(limits, now), "the client's fifth attempt is still allowed")
+}
+
+func TestLimiterTrusted(t *testing.T) {
+	t.Parallel()
+
+	now := time.Unix(1_700_000_000, 0)
+
+	tests := []struct {
+		name    string
+		trusted bool
+		checkAt time.Duration // after the sign-in
+		want    bool
+	}{
+		{
+			name: "never_signed_in",
+			want: false,
+		},
+		{
+			name:    "signed_in_recently",
+			trusted: true,
+			checkAt: time.Hour,
+			want:    true,
+		},
+		{
+			name:    "exactly_at_limit",
+			trusted: true,
+			checkAt: trustFor,
+			want:    true,
+		},
+		{
+			name:    "just_past_limit",
+			trusted: true,
+			checkAt: trustFor + time.Nanosecond,
+			want:    false,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			lim := NewLimiter()
+			if test.trusted {
+				lim.Trust("10.0.0.1", now)
+			}
+
+			assert.Equal(t, test.want, lim.Trusted("10.0.0.1", now.Add(test.checkAt)))
+			assert.False(t, lim.Trusted("10.0.0.2", now.Add(test.checkAt)), "other keys must not be trusted")
+		})
+	}
+}
+
+func TestSessionsCreateSince(t *testing.T) {
+	t.Parallel()
+
+	now := time.Unix(1_700_000_000, 0)
+
+	tests := []struct {
+		name  string
+		clear bool
+		want  bool
+	}{
+		{
+			name: "same_epoch",
+			want: true,
+		},
+		{
+			name:  "cleared_since",
+			clear: true,
+			want:  false,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			sess := NewSessions()
+			epoch := sess.Epoch()
+			older := sess.Create(now)
+
+			if test.clear {
+				sess.Clear()
+			}
+
+			sessionID, created := sess.CreateSince(now, epoch)
+			assert.Equal(t, test.want, created)
+			assert.Equal(t, test.want, sess.Valid(sessionID, now), "only a created session is valid")
+			assert.Equal(t, !test.clear, sess.Valid(older, now), "Clear signs out existing sessions")
+		})
+	}
+}
+
 func TestSessions(t *testing.T) {
 	t.Parallel()
 

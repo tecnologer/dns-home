@@ -141,7 +141,7 @@ func (web *Web) setupPost(writer http.ResponseWriter, req *http.Request) {
 	}
 
 	slog.Info("web: admin account created", "client", clientIP(req))
-	web.startSession(writer, req)
+	web.startSession(writer, req, web.sess.Create(time.Now()))
 	http.Redirect(writer, req, "/setup/mode?created=1", http.StatusSeeOther)
 }
 
