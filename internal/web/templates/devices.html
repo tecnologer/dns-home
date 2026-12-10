@@ -4,14 +4,7 @@
     <h1>Devices</h1>
     <p class="sub">{{len .Devices}} device{{if ne (len .Devices) 1}}s{{end}} · reachable as <code>NAME.{{.Domain}}</code> or just <code>NAME</code></p>
   </div>
-  <details class="add"{{if .AddOpen}} open{{end}}>
-    <summary class="btn primary"><svg class="i"><use href="/static/icons.svg#ui-plus"/></svg>Add device</summary>
-    <form method="post" action="/devices" enctype="multipart/form-data" class="panel">
-      <h2>New device</h2>
-      {{template "device-form" .New}}
-      <div class="form-actions"><a class="btn ghost cancel" href="/">Cancel</a><button class="btn primary">Add device</button></div>
-    </form>
-  </details>
+  <a class="btn primary add" href="/add"><svg class="i"><use href="/static/icons.svg#ui-plus"/></svg>Add device{{with .Discovered}}<span class="count" title="{{len .}} new on your network">{{len .}}<span class="sr"> new on your network</span></span>{{end}}</a>
 </div>
 
 {{if .Devices}}
@@ -51,7 +44,7 @@
 {{else}}
 <div class="empty">
   <p><strong>No devices yet.</strong></p>
-  <p>Add one above and it'll answer as <code>NAME.{{.Domain}}</code> straight away.</p>
+  <p><a href="/add">Add one</a> and it'll answer as <code>NAME.{{.Domain}}</code> straight away.</p>
 </div>
 {{end}}
 {{template "bottom"}}

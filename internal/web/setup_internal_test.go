@@ -384,6 +384,7 @@ func TestWebSetupFirstDevicePrefill(t *testing.T) {
 		name       string
 		lanIP      string
 		form       url.Values
+		wantPath   string
 		wantName   string
 		wantTarget string
 	}{
@@ -391,18 +392,21 @@ func TestWebSetupFirstDevicePrefill(t *testing.T) {
 			name:       "add_my_first_device",
 			lanIP:      "192.168.0.84",
 			form:       url.Values{"result": {"complete"}, "prefill": {"server"}},
+			wantPath:   addPage,
 			wantName:   "dns-home",
 			wantTarget: "192.168.0.84",
 		},
 		{
-			name:  "skip_for_now",
-			lanIP: "192.168.0.84",
-			form:  url.Values{"result": {"complete"}},
+			name:     "skip_for_now",
+			lanIP:    "192.168.0.84",
+			form:     url.Values{"result": {"complete"}},
+			wantPath: "/",
 		},
 		{
-			name:  "no_lan_address",
-			lanIP: "localhost",
-			form:  url.Values{"result": {"complete"}, "prefill": {"server"}},
+			name:     "no_lan_address",
+			lanIP:    "localhost",
+			form:     url.Values{"result": {"complete"}, "prefill": {"server"}},
+			wantPath: addPage,
 		},
 	}
 
@@ -415,9 +419,13 @@ func TestWebSetupFirstDevicePrefill(t *testing.T) {
 			web.createAdmin()
 
 			resp, body := web.post("/setup/finish", test.form)
-			assert.Equal(t, "/", resp.Request.URL.Path)
-			assert.Contains(t, body, `name="name" value="`+test.wantName+`"`)
-			assert.Contains(t, body, `name="target" value="`+test.wantTarget+`"`)
+			assert.Equal(t, test.wantPath, resp.Request.URL.Path)
+
+			if test.wantPath == addPage {
+				assert.Contains(t, body, `name="name" value="`+test.wantName+`"`)
+				assert.Contains(t, body, `name="target" value="`+test.wantTarget+`"`)
+			}
+
 			assert.Empty(t, web.ui.store.Snapshot().Devices, "prefilled, not saved")
 		})
 	}

@@ -20,6 +20,7 @@ import (
 	"github.com/miekg/dns"
 	"github.com/tecnologer/dns-home/internal/arp"
 	"github.com/tecnologer/dns-home/internal/cert"
+	"github.com/tecnologer/dns-home/internal/discover"
 	"github.com/tecnologer/dns-home/internal/proxy"
 	"github.com/tecnologer/dns-home/internal/resolver"
 	"github.com/tecnologer/dns-home/internal/service"
@@ -165,12 +166,16 @@ func serve(ctx context.Context, cmd *cli.Command) error {
 
 	dnsResolver := resolver.New(states, neigh, tlsProxyAddr != "")
 
-	ui := web.New(
-		states, neigh, version, filepath.Join(dir, "icons"), tlsProxyAddr != "", dnsResolver.Stats, service.UpdateTrigger(dir),
-	)
-	go ui.CheckUpdates(ctx)
+	disc := discover.New(states, neigh.Neighbours, cert.LANIP)
+	go disc.Run(ctx)
 
-	srvs := newServers(cmd, dnsResolver, ui.Handler(), tlsCert)
+	webUI := web.New(
+		states, neigh, version, filepath.Join(dir, "icons"), tlsProxyAddr != "", dnsResolver.Stats, service.UpdateTrigger(dir),
+		disc,
+	)
+	go webUI.CheckUpdates(ctx)
+
+	srvs := newServers(cmd, dnsResolver, webUI.Handler(), tlsCert)
 	optionalServers(srvs, cmd.String("proxy-addr"), tlsProxyAddr, states, neigh)
 
 	return srvs.run(ctx, cmd.String("dns-addr"), cmd.String("https-addr"))

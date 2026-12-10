@@ -10,6 +10,7 @@ DNS server for your home network, made for a Raspberry Pi. Give each device a na
 - [Install](#install)
   - [1. Create the admin account](#1-create-the-admin-account)
   - [2. Add your devices](#2-add-your-devices)
+    - [Discovered devices](#discovered-devices)
   - [3. Point your network at the Pi](#3-point-your-network-at-the-pi)
 - [Choosing upstream servers](#choosing-upstream-servers)
 - [Using a PC instead of a Pi](#using-a-pc-instead-of-a-pi)
@@ -110,6 +111,20 @@ On the **Devices** page, give each device a name and a target:
 Each device then resolves as `NAME.home.arpa` and as plain `NAME`. You can change the domain under **Settings**.
 
 Names can have several parts, such as `moonraker.k1c`.
+
+#### Discovered devices
+
+**Add device** opens its own page. At the top, **On your network now** lists the devices that are online but not registered, so you don't have to look up a MAC address on the router. The page scans the network as it opens, and a spinner shows while it does: the list you see first is from the last background check, so you can pick straight away or wait for the scan. The number on the **Add device** button is how many new devices dns-home has seen.
+
+**Use** fills in the form below with the device's MAC and a suggested name; nothing is saved, and no name resolves, until you press **Add device**. **Ignore** hides a device you'll never register (it stays hidden after a restart), and **Unhide** under **Ignored** brings it back.
+
+Names come from two places:
+- **mDNS**: Macs, iPhones, Linux machines, printers and ESPHome boards answer with their own name.
+- **DHCP**: most phones, smart plugs and Windows PCs send their name when they ask the router for an address. dns-home only listens on port 67 and never answers, so your router keeps handing out addresses as before. It only hears this when a device joins or reconnects, so after dns-home restarts a device shows as **Unnamed** until its next reconnect (turning its Wi-Fi off and on is enough).
+
+A **Private address** badge means the device uses a randomized Wi-Fi MAC. Phones usually keep the same private address for each network, but if yours is set to change it, a device registered by that MAC stops resolving when it does.
+
+The list only covers your Pi's own network, and only devices on a /24 or smaller.
 
 #### Services on a port
 
@@ -271,6 +286,7 @@ sudo systemctl start dns-home
 | 8080/tcp | redirects to HTTPS (optional) |
 | 80/tcp | proxy for [web services](#services-on-a-port) (optional) |
 | 443/tcp | TLS proxy for [HTTPS services](#services-on-a-port) (optional) |
+| 67/udp | listens (never answers) for the names devices send over DHCP, to name [discovered devices](#discovered-devices). If it's taken, for example by a DHCP server on the same machine, dns-home logs a warning and names them over mDNS only. |
 
 Port 53 can't change, because that's the port routers and clients ask for DNS on. The web ports can:
 

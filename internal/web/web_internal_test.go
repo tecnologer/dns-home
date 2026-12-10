@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -31,6 +32,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tecnologer/dns-home/internal/arp"
 	"github.com/tecnologer/dns-home/internal/auth"
+	"github.com/tecnologer/dns-home/internal/discover"
 	"github.com/tecnologer/dns-home/internal/resolver"
 	"github.com/tecnologer/dns-home/internal/store"
 )
@@ -127,6 +129,7 @@ func TestWebDevicesRejects(t *testing.T) {
 		form     url.Values
 		wantBody string
 		wantKept []string // submitted values the form must show again
+		wantAdd  bool     // shown again on the add page, not in the device list
 	}{
 		{
 			name:     "duplicate_name",
@@ -134,6 +137,7 @@ func TestWebDevicesRejects(t *testing.T) {
 			form:     url.Values{"name": {"laptop"}, "target": {"192.168.1.5"}},
 			wantBody: "a device called &#34;laptop&#34; already exists",
 			wantKept: []string{`value="laptop"`, `value="192.168.1.5"`},
+			wantAdd:  true,
 		},
 		{
 			name:     "invalid_target",
@@ -141,6 +145,7 @@ func TestWebDevicesRejects(t *testing.T) {
 			form:     url.Values{"name": {"tv.home"}, "target": {"nope"}, "svc_name": {"tv"}, "svc_port": {"8080"}},
 			wantBody: "target must be an IP address or a MAC address",
 			wantKept: []string{`value="tv.home"`, `value="nope"`, `value="tv"`, `value="8080"`},
+			wantAdd:  true,
 		},
 		{
 			name:     "edit_invalid_target",
@@ -168,6 +173,7 @@ func TestWebDevicesRejects(t *testing.T) {
 			resp, body := web.post(test.path, test.form)
 			require.Equal(t, http.StatusBadRequest, resp.StatusCode)
 			assert.Contains(t, body, test.wantBody)
+			assert.Equal(t, test.wantAdd, strings.Contains(body, addHeading))
 
 			for _, kept := range test.wantKept {
 				assert.Contains(t, body, kept)
@@ -819,7 +825,26 @@ func startWebWith(t *testing.T, tlsProxy bool, dnsStats func() resolver.Stats, u
 	db, err := store.Open(filepath.Join(t.TempDir(), "state.json"))
 	require.NoError(t, err)
 
-	web := New(db, arp.New(os.DevNull), "dev", t.TempDir(), tlsProxy, dnsStats, updateTrigger)
+	return serveTestWeb(t, New(db, arp.New(os.DevNull), "dev", t.TempDir(), tlsProxy, dnsStats, updateTrigger, nil))
+}
+
+// startWebDiscovering starts the web UI with discovery fed by neighbours, read once now.
+func startWebDiscovering(t *testing.T, neighbours map[string]netip.Addr) *webClient {
+	t.Helper()
+
+	states, err := store.Open(filepath.Join(t.TempDir(), "state.json"))
+	require.NoError(t, err)
+
+	disc := discover.New(states, func() map[string]netip.Addr { return neighbours }, func(context.Context) string { return "" })
+	disc.Refresh(t.Context())
+
+	return serveTestWeb(t, New(states, arp.New(os.DevNull), "dev", t.TempDir(), false, nil, "", disc))
+}
+
+// serveTestWeb serves web over TLS with fakes in place of everything that leaves the machine.
+func serveTestWeb(t *testing.T, web *Web) *webClient {
+	t.Helper()
+
 	measured := &fakeMeasure{}
 	web.measure = measured.measure
 	web.lanIP = func(context.Context) string { return "localhost" } // no LAN: tests don't read the host's network

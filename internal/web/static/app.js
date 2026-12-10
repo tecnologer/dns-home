@@ -58,6 +58,11 @@
       btn.addEventListener("click", () => btn.classList.add("busy"));
     }
 
+    // Add page: scans the network as it opens, so a device that just joined shows up. Without JS
+    // the page shows the list as of the last background refresh.
+    const nearby = document.querySelector(".nearby");
+    if (nearby) scanNetwork(nearby);
+
     // Device filter: hides rows whose text doesn't contain the query.
     const filter = document.querySelector("#filter");
     if (filter) {
@@ -162,6 +167,23 @@
     tick();
   }
 
+  // scanNetwork shows the spinner while the server sweeps the network, then swaps in the fresh
+  // list. On any failure (offline, session ended) it keeps the list the page came with.
+  async function scanNetwork(section) {
+    const status = section.querySelector(".scanning");
+    const list = section.querySelector(".nearby-list");
+    status.hidden = false;
+    list.setAttribute("aria-busy", "true");
+    try {
+      const resp = await fetch("/discovered", { cache: "no-store" });
+      if (resp.ok && !resp.redirected) list.innerHTML = await resp.text();
+    } catch {
+      // Keep what the page showed.
+    }
+    status.hidden = true;
+    list.removeAttribute("aria-busy");
+  }
+
   // deviceForm wires one add/edit form: the icon picker, the web app rows and Cancel.
   function deviceForm(form) {
     const pick = form.querySelector(".iconpick");
@@ -251,8 +273,10 @@
       addBtn.focus();
     });
 
-    // Cancel discards the changes and collapses the card, without reloading.
+    // Cancel discards the changes and collapses the card, without reloading. On the add page,
+    // which has no card, it's a plain link back to the devices.
     form.querySelector(".cancel").addEventListener("click", (event) => {
+      if (!form.closest("details")) return;
       event.preventDefault();
       form.reset();
       name.dispatchEvent(new Event("input"));

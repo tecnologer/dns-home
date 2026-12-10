@@ -261,7 +261,7 @@ func (web *Web) setupFinish(writer http.ResponseWriter, req *http.Request) {
 
 	next := "/?setup=" + result
 	if result == resultComplete && req.PostFormValue("prefill") == prefillServer {
-		next += "&prefill=" + prefillServer
+		next = addPage + "?setup=" + result + "&prefill=" + prefillServer
 	}
 
 	http.Redirect(writer, req, next, http.StatusSeeOther)

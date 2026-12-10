@@ -26,14 +26,14 @@ func TestWebResumeForm(t *testing.T) {
 			name:     "add_device",
 			path:     "/devices",
 			form:     url.Values{"name": {"nas"}, "target": {"192.168.1.9"}, "svc_name": {"files"}, "svc_port": {"8080"}},
-			wantBody: []string{`value="nas"`, `value="192.168.1.9"`, `value="files"`, `<details class="add" open>`},
+			wantBody: []string{`value="nas"`, `value="192.168.1.9"`, `value="files"`, addHeading},
 		},
 		{
 			name:     "edit_device",
 			path:     "/devices/printer",
 			form:     url.Values{"name": {"printer2"}, "target": {"192.168.1.30"}},
 			wantBody: []string{`value="printer2"`, `value="192.168.1.30"`},
-			notBody:  []string{`<details class="add" open>`}, // in printer's editor, not the add form
+			notBody:  []string{addHeading}, // in printer's editor, not the add page
 		},
 		{
 			name:     "dns_settings",
@@ -204,7 +204,7 @@ func TestReturnTo(t *testing.T) {
 		{
 			name:         "add_device",
 			path:         "/devices",
-			wantPage:     "/",
+			wantPage:     addPage,
 			wantKeepForm: true,
 		},
 		{
@@ -230,9 +230,9 @@ func TestReturnTo(t *testing.T) {
 			wantPage: "/settings",
 		},
 		{
-			name:     "devices_page",
-			path:     "/",
-			wantPage: "/",
+			name:     "add_page",
+			path:     addPage,
+			wantPage: addPage,
 		},
 		{
 			name:     "other_host",

@@ -23,6 +23,7 @@ import (
 	"github.com/tecnologer/dns-home/internal/arp"
 	"github.com/tecnologer/dns-home/internal/auth"
 	"github.com/tecnologer/dns-home/internal/cert"
+	"github.com/tecnologer/dns-home/internal/discover"
 	"github.com/tecnologer/dns-home/internal/resolver"
 	"github.com/tecnologer/dns-home/internal/store"
 	"github.com/tecnologer/dns-home/internal/update"
@@ -73,17 +74,21 @@ type Web struct {
 	lanIP func(ctx context.Context) string
 	// updateTrigger is the file that starts `dns-home update` when created; "" means it can't.
 	updateTrigger string
+	// discover lists unregistered devices on the LAN; nil hides the Discovered section.
+	discover *discover.Discoverer
 }
 
 // New returns the web UI. version is shown on the settings page; iconDir holds uploaded device
 // icons; tlsProxy is whether the TLS proxy runs, so HTTPS links need no port; dnsStats feeds
 // the DNS health card, which is hidden when it's nil; creating updateTrigger starts an update
-// (see service.UpdateTrigger), and "" hides the Update button.
+// (see service.UpdateTrigger), and "" hides the Update button; disc feeds the Discovered
+// section, which is hidden when it's nil.
 func New(
 	states *store.Store, neigh *arp.NeighbourTable, version, iconDir string, tlsProxy bool, dnsStats func() resolver.Stats,
-	updateTrigger string,
+	updateTrigger string, disc *discover.Discoverer,
 ) *Web {
 	return &Web{
+		discover:      disc,
 		updateTrigger: updateTrigger,
 		lanIP:         cert.LANIP,
 		latestRelease: update.LatestRelease,
@@ -125,11 +130,15 @@ func (web *Web) Handler() http.Handler {
 	mux.HandleFunc("POST /setup/finish", web.auth(web.setupFinish))
 
 	mux.HandleFunc("GET /{$}", web.auth(web.devicesGet))
+	mux.HandleFunc("GET "+addPage, web.auth(web.addGet))
+	mux.HandleFunc("GET /discovered", web.auth(web.discoveredScan))
 	mux.HandleFunc("GET /icons/{file}", web.auth(web.serveIcon))
 	mux.HandleFunc("POST /devices", web.auth(web.deviceAdd))
 	mux.HandleFunc("POST /devices/{name}", web.auth(web.deviceEdit))
 	mux.HandleFunc("POST /devices/{name}/delete", web.auth(web.deviceDelete))
 	mux.HandleFunc("POST /devices/{name}/refresh", web.auth(web.deviceRefresh))
+	mux.HandleFunc("POST /discovered/{mac}/ignore", web.auth(web.discoveredIgnore))
+	mux.HandleFunc("POST /discovered/{mac}/unignore", web.auth(web.discoveredUnignore))
 	mux.HandleFunc("GET /settings", web.auth(web.settingsGet))
 	mux.HandleFunc("POST /settings", web.auth(web.settingsPost))
 	mux.HandleFunc("POST /settings/password", web.auth(web.passwordPost))
@@ -445,21 +454,19 @@ func (app appRow) URL() string {
 
 // deviceInput is a submitted device form, shown again after an error.
 // OldName is the device being edited, or "" for the add form.
+// Private warns that Target is a private MAC that may change, when prefilled from a
+// discovered device.
 type deviceInput struct {
 	OldName, Name, Target, Icon string
 	Rows                        []appRow
+	Private                     bool
 }
 
 func (web *Web) devicesGet(writer http.ResponseWriter, req *http.Request) {
 	hasDevices := len(web.store.Snapshot().Devices) > 0
 	msg := setupMessage(req.URL.Query().Get("setup"), hasDevices)
 
-	var prefill deviceInput
-	if !hasDevices && req.URL.Query().Get("prefill") == prefillServer {
-		prefill, _ = web.serverDevice(req.Context())
-	}
-
-	web.renderDevices(req.Context(), writer, http.StatusOK, "", msg, prefill)
+	web.renderDevices(req.Context(), writer, http.StatusOK, "", msg, deviceInput{})
 }
 
 func (web *Web) renderDevices(
@@ -470,48 +477,55 @@ func (web *Web) renderDevices(
 
 	rows := make([]deviceRow, 0, len(state.Devices))
 	for _, dev := range state.Devices {
-		row := newDeviceRow(dev)
-		row.TLSProxy = web.tlsProxy
-
-		if submitted.OldName == dev.Name {
-			row.Name, row.Target, row.Icon = submitted.Name, submitted.Target, submitted.Icon
-			row.Failed = true
-			row.IconLabel, row.PickKind = iconLabel(row.Icon), iconKind(row.Icon)
-		}
-
-		addr, online := dev.Addr(web.arp.Lookup)
-		if online {
-			row.Resolved = addr.String()
-			row.IsSelf = addr == self
-		}
-
-		for _, svc := range dev.Services {
-			app := appRow{
-				Name: svc.Name, Port: strconv.Itoa(int(svc.Port)), Protocol: svc.Protocol,
-				Host: dev.ServiceHost(svc) + "." + state.Domain, tlsProxy: web.tlsProxy,
-			}
-			if online {
-				app.Resolved = netip.AddrPortFrom(addr, svc.Port).String()
-			}
-
-			row.Apps = append(row.Apps, app)
-		}
-
-		if !row.Failed {
-			row.Rows = row.Apps
-		} else {
-			row.Rows = submitted.Rows
-		}
-
-		rows = append(rows, row)
+		rows = append(rows, web.listedDevice(dev, state.Domain, self, submitted))
 	}
 
 	probeServices(ctx, rows)
 
-	web.render(writer, status, "devices.html", map[string]any{
+	data := map[string]any{
 		"Title": "Devices", "Nav": true, "Error": errMsg, "Msg": msg, "Domain": state.Domain, "Devices": rows,
-		"New": newDeviceInput(submitted, web.tlsProxy), "AddOpen": len(rows) == 0 || (errMsg != "" && submitted.OldName == ""),
-	})
+	}
+	web.addDiscovered(data, state)
+
+	web.render(writer, status, "devices.html", data)
+}
+
+// listedDevice is dev as the device list shows it: where it is now, its services, and the
+// submitted values when it's the device whose edit failed. self is this server's address.
+func (web *Web) listedDevice(dev store.Device, domain string, self netip.Addr, submitted deviceInput) deviceRow {
+	row := newDeviceRow(dev)
+	row.TLSProxy = web.tlsProxy
+
+	if submitted.OldName == dev.Name {
+		row.Name, row.Target, row.Icon = submitted.Name, submitted.Target, submitted.Icon
+		row.Failed = true
+		row.IconLabel, row.PickKind = iconLabel(row.Icon), iconKind(row.Icon)
+	}
+
+	addr, online := dev.Addr(web.arp.Lookup)
+	if online {
+		row.Resolved = addr.String()
+		row.IsSelf = addr == self
+	}
+
+	for _, svc := range dev.Services {
+		app := appRow{
+			Name: svc.Name, Port: strconv.Itoa(int(svc.Port)), Protocol: svc.Protocol,
+			Host: dev.ServiceHost(svc) + "." + domain, tlsProxy: web.tlsProxy,
+		}
+		if online {
+			app.Resolved = netip.AddrPortFrom(addr, svc.Port).String()
+		}
+
+		row.Apps = append(row.Apps, app)
+	}
+
+	row.Rows = row.Apps
+	if row.Failed {
+		row.Rows = submitted.Rows
+	}
+
+	return row
 }
 
 // newDeviceRow returns the saved view of dev.
@@ -641,13 +655,14 @@ func (web *Web) saveDevice(writer http.ResponseWriter, req *http.Request, oldNam
 		err = web.store.Update(func(state *store.State) error { return putDevice(state, dev, oldName) })
 	}
 
-	if err != nil {
+	switch {
+	case err != nil && oldName == "":
+		web.renderAdd(writer, http.StatusBadRequest, err.Error(), "", submitted)
+	case err != nil:
 		web.renderDevices(req.Context(), writer, http.StatusBadRequest, err.Error(), "", submitted)
-
-		return
+	default:
+		http.Redirect(writer, req, "/", http.StatusSeeOther)
 	}
-
-	http.Redirect(writer, req, "/", http.StatusSeeOther)
 }
 
 // deviceInputFrom reads a submitted device form; oldName is the device it edits, or "" to add one.

@@ -1,0 +1,58 @@
+{{template "top" .}}
+<div class="page-head">
+  <div>
+    <h1>Add device</h1>
+    <p class="sub"><a href="/">Devices</a> · it'll answer as <code>NAME.{{.Domain}}</code> or just <code>NAME</code></p>
+  </div>
+</div>
+
+{{if .Discovery}}
+<section class="panel nearby" aria-labelledby="nearby-title">
+  <div class="nearby-head">
+    <h2 id="nearby-title">On your network now</h2>
+    <span class="scanning" role="status" hidden><svg class="i"><use href="/static/icons.svg#ui-refresh"/></svg>Scanning your network…</span>
+  </div>
+  <p class="hint">Pick a device to fill in the form. Nothing resolves until you add it.</p>
+  <div class="nearby-list">{{template "discovered" .}}</div>
+</section>
+{{end}}
+
+<form id="details" method="post" action="/devices" enctype="multipart/form-data" class="panel">
+  <h2>Device details</h2>
+  {{template "device-form" .New}}
+  {{if .Private}}<p class="hint">This device uses a private Wi-Fi address, which may change. Set it to keep the same private address on this network, or its name may stop resolving.</p>{{end}}
+  <div class="form-actions"><a class="btn ghost cancel" href="/">Cancel</a><button class="btn primary">Add device</button></div>
+</form>
+{{template "bottom"}}
+
+{{define "discovered"}}
+{{if .Discovered}}
+<ul class="found">
+  {{range .Discovered}}
+  <li>
+    <span class="who"><span class="title"><strong>{{or .Name "Unnamed"}}</strong>{{if .Random}}<span class="pill" title="A private Wi-Fi address, which the device may change">Private address</span>{{end}}</span></span>
+    <span class="net"><code>{{.Addr}}</code><code class="mac">{{.MAC}}</code></span>
+    <span class="actions"><a class="btn ghost" href="/add?discovered={{.MAC}}#details">Use</a><button form="ignore-{{.MAC}}" class="btn ghost">Ignore</button></span>
+    <form id="ignore-{{.MAC}}" method="post" action="/discovered/{{.MAC}}/ignore" hidden></form>
+  </li>
+  {{end}}
+</ul>
+{{else}}
+<p class="empty">No new devices on your network.</p>
+{{end}}
+{{with .Ignored}}
+<details class="ignored">
+  <summary>Ignored ({{len .}})</summary>
+  <ul class="found">
+    {{range .}}
+    <li>
+      <span class="who"><strong>{{or .Name "Unnamed"}}</strong></span>
+      <span class="net"><code>{{.Addr}}</code><code class="mac">{{.MAC}}</code></span>
+      <span class="actions"><button form="unignore-{{.MAC}}" class="btn ghost">Unhide</button></span>
+      <form id="unignore-{{.MAC}}" method="post" action="/discovered/{{.MAC}}/unignore" hidden></form>
+    </li>
+    {{end}}
+  </ul>
+</details>
+{{end}}
+{{end}}

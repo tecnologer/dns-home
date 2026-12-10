@@ -69,8 +69,12 @@ func (web *Web) resumeAfterLogin(writer http.ResponseWriter, req *http.Request) 
 		return
 	}
 
-	if page == settingsPage {
+	switch page {
+	case settingsPage:
 		web.renderSettings(writer, http.StatusOK, resumeNotice, "", form)
+		return
+	case addPage:
+		web.renderAdd(writer, http.StatusOK, resumeNotice, "", deviceInputFrom(form, ""))
 		return
 	}
 
@@ -86,7 +90,11 @@ func returnTo(path string) (string, bool) {
 		return settingsPage, true
 	case strings.HasPrefix(path, "/settings/"):
 		return settingsPage, false
-	case path == "/devices", editedDevice(path) != "":
+	case path == addPage:
+		return addPage, false
+	case path == "/devices":
+		return addPage, true
+	case editedDevice(path) != "":
 		return "/", true
 	default:
 		return "/", false
