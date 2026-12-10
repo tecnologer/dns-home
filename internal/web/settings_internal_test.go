@@ -439,6 +439,8 @@ func TestWebSettingsUpdateButton(t *testing.T) {
 
 			_, body := web.get("/settings")
 			assert.Equal(t, test.wantButton, strings.Contains(body, `action="/settings/update"`))
+			assert.Equal(t, test.wantButton, strings.Contains(body, "Update to v9.0.0</button>"))
+			assert.Equal(t, test.latest != "v9.0.0", strings.Contains(body, "Check for updates"), "the update replaces the check")
 			assert.Equal(t, test.latest == "v9.0.0" && !test.installed, strings.Contains(body, "sudo dns-home update"))
 		})
 	}

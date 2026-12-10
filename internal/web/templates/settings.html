@@ -61,13 +61,9 @@
   <h2>About</h2>
   <div class="version-row">
     <p>Running <code>{{.Version}}</code>.{{if not .Latest}} <span class="pill on">Up to date</span>{{end}}</p>
-    {{if not .Latest}}<form method="post" action="/settings/check-update"><button class="btn ghost"><svg class="i"><use href="/static/icons.svg#ui-refresh"/></svg>Check for updates</button></form>{{end}}
+    {{if not .Latest}}<form method="post" action="/settings/check-update"><button class="btn ghost"><svg class="i"><use href="/static/icons.svg#ui-refresh"/></svg>Check for updates</button></form>
+    {{- else if .CanUpdate}}<form method="post" action="/settings/update"><button class="btn primary">Update to {{.Latest}}</button></form>{{end}}
   </div>
-  {{if .Latest}}{{if .CanUpdate}}
-  <form method="post" action="/settings/update" class="alert ok update">
-    <span>Version <code>{{.Latest}}</code> is available.</span>
-    <button class="btn primary">Update now</button>
-  </form>
-  {{else}}<p class="alert ok">Version <code>{{.Latest}}</code> is available. On the server, run <code>sudo dns-home update</code>.</p>{{end}}{{end}}
+  {{if and .Latest (not .CanUpdate)}}<p class="alert ok">Version <code>{{.Latest}}</code> is available. On the server, run <code>sudo dns-home update</code>.</p>{{end}}
 </section>
 {{template "bottom"}}
