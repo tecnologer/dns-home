@@ -815,6 +815,89 @@ func TestStoreUpdateCannotSave(t *testing.T) {
 	}
 }
 
+func TestSuggestName(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{
+			name: "dhcp_hostname",
+			raw:  "Pixel-8-Pro",
+			want: "pixel-8-pro",
+		},
+		{
+			name: "mdns_name_with_symbols",
+			raw:  "Mary's iPhone.local.",
+			want: "mary-s-iphone",
+		},
+		{
+			name: "letter_and_digit_edges",
+			raw:  "AZ09",
+			want: "az09",
+		},
+		{
+			name: "separators_collapse",
+			raw:  "  Living   Room TV ",
+			want: "living-room-tv",
+		},
+		{
+			name: "cut_at_a_separator",
+			raw:  strings.Repeat("a", 62) + " b",
+			want: strings.Repeat("a", 62),
+		},
+		{
+			name: "too_long",
+			raw:  strings.Repeat("a", 62) + "-b",
+			want: strings.Repeat("a", 62),
+		},
+		{
+			name: "empty",
+			raw:  "",
+			want: "",
+		},
+		{
+			name: "only_symbols",
+			raw:  "***",
+			want: "",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, test.want, SuggestName(test.raw))
+		})
+	}
+}
+
+func TestNormalizeMAC(t *testing.T) {
+	t.Parallel()
+
+	mac, err := NormalizeMAC("AA-BB-CC-DD-EE-FF")
+	require.NoError(t, err)
+	assert.Equal(t, "aa:bb:cc:dd:ee:ff", mac)
+
+	_, err = NormalizeMAC("00:00:5e:00:53:01:02:03") // EUI-64
+	require.EqualError(t, err, "MAC address must have 6 bytes, like aa:bb:cc:dd:ee:ff")
+
+	_, err = NormalizeMAC("nope")
+	require.EqualError(t, err, "MAC address must have 6 bytes, like aa:bb:cc:dd:ee:ff")
+}
+
+func TestCloneCopiesIgnored(t *testing.T) {
+	t.Parallel()
+
+	state := State{Ignored: []string{"aa:bb:cc:dd:ee:ff"}}
+
+	copied := state.clone()
+	copied.Ignored[0] = "changed"
+	assert.Equal(t, "aa:bb:cc:dd:ee:ff", state.Ignored[0])
+}
+
 func testStore(t *testing.T, dir string) *Store {
 	t.Helper()
 

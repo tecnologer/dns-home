@@ -8,6 +8,7 @@ import (
 	"io"
 	"iter"
 	"log/slog"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -71,6 +72,14 @@ func (nt *NeighbourTable) Lookup(mac string) (netip.Addr, bool) {
 	addr, found = nt.table[mac]
 
 	return addr, found
+}
+
+// Neighbours returns a copy of the table: MAC to IPv4 address.
+func (nt *NeighbourTable) Neighbours() map[string]netip.Addr {
+	nt.mu.RLock()
+	defer nt.mu.RUnlock()
+
+	return maps.Clone(nt.table)
 }
 
 // Run refreshes the table every 30s and sweeps the local subnets every 5 min until ctx ends.

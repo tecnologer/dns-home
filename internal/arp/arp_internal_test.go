@@ -285,6 +285,24 @@ func TestNeighbourTableRescan(t *testing.T) {
 	assert.Equal(t, netip.MustParseAddr("192.168.1.20"), table.table["aa:bb:cc:dd:ee:ff"])
 }
 
+func TestNeighboursIsACopy(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "arp")
+	require.NoError(t, os.WriteFile(path, []byte(arpFixture), 0o600))
+
+	table := New(path)
+	table.refresh(t.Context())
+
+	neighbours := table.Neighbours()
+	assert.Len(t, neighbours, 2)
+
+	delete(neighbours, "aa:bb:cc:dd:ee:ff")
+
+	_, found := table.Lookup("aa:bb:cc:dd:ee:ff")
+	assert.True(t, found)
+}
+
 func ipNet(t *testing.T, cidr string) *net.IPNet {
 	t.Helper()
 

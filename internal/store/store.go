@@ -19,6 +19,7 @@ const (
 	DefaultStateDir = "/var/lib/dns-home"
 	DefaultDomain   = "home.arpa"
 	macLen          = 6
+	maxLabelLen     = 63
 	dnsPort         = 53
 	maxNameLen      = 200      // leaves room for the domain within DNS's 253-character limit
 	legacyDirect    = "direct" // what NAME PORT lines said for Other before protocols
@@ -223,6 +224,8 @@ type State struct {
 	// SetupPending is whether the first-run wizard still runs after the admin was created.
 	// Older state files lack it, which reads as finished.
 	SetupPending bool `json:"setup_pending,omitempty"`
+	// Ignored lists the MACs of discovered devices the admin hid from the Discovered list.
+	Ignored []string `json:"ignored,omitempty"`
 }
 
 func (st State) FindDevice(name string) (Device, int) {
@@ -266,6 +269,7 @@ func (st State) clone() State {
 	copied := st
 	copied.Devices = slices.Clone(st.Devices)
 	copied.Upstreams = slices.Clone(st.Upstreams)
+	copied.Ignored = slices.Clone(st.Ignored)
 
 	for idx := range copied.Devices {
 		copied.Devices[idx].Services = slices.Clone(copied.Devices[idx].Services)
@@ -479,15 +483,49 @@ func parsePort(raw string) (uint16, error) {
 	return uint16(port), nil
 }
 
+// SuggestName turns a hostname a device announced (over mDNS or DHCP) into a valid device
+// name, or "" when nothing usable is left: "Mary's iPhone.local" becomes "mary-s-iphone".
+func SuggestName(raw string) string {
+	label, _, _ := strings.Cut(strings.ToLower(raw), ".")
+
+	var name strings.Builder
+
+	for _, char := range label {
+		switch {
+		case char >= 'a' && char <= 'z', char >= '0' && char <= '9':
+			name.WriteRune(char)
+		case !strings.HasSuffix(name.String(), "-"):
+			name.WriteByte('-')
+		}
+	}
+
+	suggested := name.String()
+	suggested = strings.Trim(suggested[:min(len(suggested), maxLabelLen)], "-")
+
+	if validName(suggested) != nil {
+		return ""
+	}
+
+	return suggested
+}
+
+// NormalizeMAC returns a 6-byte MAC in the aa:bb:cc:dd:ee:ff form.
+func NormalizeMAC(raw string) (string, error) {
+	mac, err := net.ParseMAC(raw)
+	if err != nil || len(mac) != macLen {
+		return "", errors.New("MAC address must have 6 bytes, like aa:bb:cc:dd:ee:ff")
+	}
+
+	return mac.String(), nil
+}
+
 // parseTarget returns the target as a normalised IP or MAC address; exactly one is set.
 func parseTarget(target string) (string, string, error) {
-	mac, err := net.ParseMAC(target)
+	_, err := net.ParseMAC(target)
 	if err == nil {
-		if len(mac) != macLen {
-			return "", "", errors.New("MAC address must have 6 bytes, like aa:bb:cc:dd:ee:ff")
-		}
+		mac, err := NormalizeMAC(target)
 
-		return "", mac.String(), nil
+		return "", mac, err
 	}
 
 	addr, err := netip.ParseAddr(target)
