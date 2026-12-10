@@ -87,11 +87,9 @@ textarea { resize: vertical; }
 .alert { padding: 10px 14px; border-radius: 10px; border: 1px solid; }
 .alert.error { background: var(--danger-soft); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 30%, transparent); }
 .alert.ok { background: var(--ok-soft); color: var(--ok); border-color: color-mix(in srgb, var(--ok) 30%, transparent); }
-/* Update notice: the text and its button share one row, and wrap on narrow screens. */
-/* About: the version and its Check for updates button share one row. */
+/* About: the version and its Check for updates (or Update to) button share one row. */
 .version-row { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
 .version-row p { margin: 0; }
-.alert.update { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
 .alert.warn { background: var(--warn-soft); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 30%, transparent); }
 /* Session countdown: stays in view over the page while a form is being filled in. */
 .session-warn { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 10; width: max-content; max-width: calc(100% - 24px); display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; box-shadow: var(--shadow); }
@@ -111,10 +109,8 @@ textarea { resize: vertical; }
 /* Page header with the Add button top-right; the add panel opens below it. */
 .page-head { position: relative; margin-bottom: 20px; }
 .page-head > div:first-child { padding-right: 150px; min-height: 40px; }
-.add > summary { position: absolute; top: 0; right: 0; }
-.add[open] > summary { background: var(--sunken); color: var(--fg); }
-.add > .panel { margin: 20px 0 0; }
-.add > .panel h2 { margin-bottom: 14px; }
+.page-head > .add { position: absolute; top: 0; right: 0; }
+.add .count { margin-left: 8px; min-width: 20px; padding: 0 6px; border-radius: 99px; background: var(--surface); color: var(--accent); font-size: .78rem; font-weight: 700; text-align: center; }
 
 /* Search */
 .search { position: relative; margin: 0 0 12px; }
@@ -146,6 +142,21 @@ textarea { resize: vertical; }
 .net .mac, .net .mode { color: var(--muted); }
 .mode { font-size: .8rem; }
 .device .panel { margin: 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; }
+
+/* Discovered devices: online but not registered. */
+.nearby-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.nearby-head h2 { margin: 0; }
+.nearby > .hint { margin: 6px 0 12px; }
+.scanning { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: .87rem; }
+.scanning .i { animation: spin 1s linear infinite; }
+.nearby-list[aria-busy="true"] { opacity: .6; }
+.nearby .empty { padding: 20px 16px; }
+.found { list-style: none; margin: 0; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.found > li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 16px; padding: 10px 18px; }
+.found > li + li { border-top: 1px solid var(--line); }
+.found .actions { display: inline-flex; gap: 6px; }
+.ignored { margin-top: 12px; }
+.ignored > summary { color: var(--muted); font-weight: 550; margin-bottom: 8px; }
 
 .pill { display: inline-block; padding: 2px 9px; border-radius: 99px; font-size: .78rem; font-weight: 600; background: var(--sunken); color: var(--muted); }
 .pill.on { background: var(--ok-soft); color: var(--ok); }
@@ -234,7 +245,7 @@ textarea { resize: vertical; }
   .device .toggle { grid-column: 3; grid-row: 1 / 3; }
   .page-head > div:first-child { padding-right: 0; }
   .fields.two { grid-template-columns: 1fr; }
-  .add > summary { position: static; margin-top: 14px; }
+  .page-head > .add { position: static; margin-top: 14px; }
 }
 @media (max-width: 480px) {
   .identity { --pick: 96px; grid-template-columns: minmax(0, 1fr); }
