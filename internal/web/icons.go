@@ -19,6 +19,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/tecnologer/dns-home/internal/i18n"
 )
 
 const (
@@ -32,7 +34,7 @@ const (
 // uploadRe matches the file names saveUpload creates: a content hash plus .png.
 var uploadRe = regexp.MustCompile(`^[0-9a-f]{32}\.png$`)
 
-var errImage = errors.New("icon must be a PNG, JPEG or GIF image of at most 2 MB")
+const errImage = i18n.MessageError("icon must be a PNG, JPEG or GIF image of at most 2 MB")
 
 // iconOption is one choice in the icon picker.
 type iconOption struct {
@@ -54,8 +56,10 @@ func builtinIcons() []iconOption {
 		{"server", "Server / NAS"},
 		{"bulb", "Smart home"},
 		{"speaker", "Speaker"},
+		{"surveillance-camera", "Surveillance camera"},
 		{"tablet", "Tablet"},
 		{"tv", "TV"},
+		{"wifi-repeater", "Wi-Fi repeater"},
 	}
 }
 
@@ -117,7 +121,7 @@ func (web *Web) submittedIcon(req *http.Request) (string, error) {
 		}
 	}
 
-	return "", errors.New("unknown icon")
+	return "", errors.New(i18n.T("unknown icon"))
 }
 
 // saveUpload decodes an uploaded image, fits it in a transparent square, scales it to iconSide and saves it
@@ -132,7 +136,7 @@ func (web *Web) saveUpload(file io.Reader) (string, error) {
 
 	err = png.Encode(&out, squareThumb(img))
 	if err != nil {
-		return "", fmt.Errorf("encoding icon: %w", err)
+		return "", fmt.Errorf(i18n.T("encoding icon: %w"), err)
 	}
 
 	sum := sha256.Sum256(out.Bytes())
@@ -140,12 +144,12 @@ func (web *Web) saveUpload(file io.Reader) (string, error) {
 
 	err = os.MkdirAll(web.iconDir, 0o700)
 	if err != nil {
-		return "", fmt.Errorf("creating icon dir: %w", err)
+		return "", fmt.Errorf(i18n.T("creating icon dir: %w"), err)
 	}
 
 	err = os.WriteFile(filepath.Join(web.iconDir, name), out.Bytes(), 0o600)
 	if err != nil {
-		return "", fmt.Errorf("saving icon: %w", err)
+		return "", fmt.Errorf(i18n.T("saving icon: %w"), err)
 	}
 
 	return name, nil

@@ -1,5 +1,7 @@
 // Progressive enhancement only: every page works without this file.
 (() => {
+  const messages = JSON.parse(document.currentScript.dataset.messages);
+  const tr = (text) => messages[text] || text;
   const root = document.documentElement;
 
   // Theme: "light", "dark" or absent (follow the OS). Runs before first paint (blocking <script> in <head>).
@@ -7,6 +9,21 @@
   if (saved === "light" || saved === "dark") root.dataset.theme = saved;
 
   document.addEventListener("DOMContentLoaded", () => {
+    const language = document.querySelector('form[action="/setup/language"] select');
+    if (language) {
+      const preview = () => {
+        const { heading, label, hint, continue: next } = language.selectedOptions[0].dataset;
+        root.lang = language.value;
+        document.title = `DNS-Home: ${label}`;
+        language.form.querySelector("h1").textContent = heading;
+        language.form.querySelector(".language-label").textContent = label;
+        language.form.querySelector("small").textContent = hint;
+        language.form.querySelector("button").textContent = next;
+      };
+      language.addEventListener("change", preview);
+      window.addEventListener("pageshow", preview);
+    }
+
     const switcher = document.querySelector(".theme");
     if (switcher) {
       const mark = () => {
@@ -43,9 +60,9 @@
         event.preventDefault(); // inside <summary>: don't open the editor
         try {
           await navigator.clipboard.writeText(btn.dataset.copy);
-          toast.textContent = "Device copied";
+          toast.textContent = tr("Device copied");
         } catch {
-          toast.textContent = "Couldn't copy: the browser blocked the clipboard";
+          toast.textContent = tr("Couldn't copy: the browser blocked the clipboard");
         }
         toast.classList.add("show");
         clearTimeout(toastTimer);
@@ -61,7 +78,7 @@
     // Add page: scans the network as it opens, so a device that just joined shows up. Without JS
     // the page shows the list as of the last background refresh.
     const nearby = document.querySelector(".nearby");
-    if (nearby) scanNetwork(nearby);
+    if (nearby) networkDiscovery(nearby);
 
     // Device filter: hides rows whose text doesn't contain the query.
     const filter = document.querySelector("#filter");
@@ -97,7 +114,7 @@
       tester.form.addEventListener("submit", (event) => {
         if (event.submitter !== tester) return;
         // Disable after this tick: a disabled submitter's value wouldn't be sent.
-        setTimeout(() => { tester.disabled = true; tester.textContent = "Testing…"; });
+        setTimeout(() => { tester.disabled = true; tester.textContent = tr("Testing…"); });
       });
     }
 
@@ -152,11 +169,11 @@
       warn.hidden = ms > warnFor;
       stay.hidden = ms <= 0;
       if (ms <= 0) {
-        left.textContent = "Your session has ended. Saving will ask you to sign in, and then shows your changes again.";
+        left.textContent = tr("Your session has ended. Saving will ask you to sign in, and then shows your changes again.");
         return;
       }
       const secs = Math.ceil(ms / 1000);
-      left.textContent = `Your session ends in ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")} unless you stay signed in.`;
+      left.textContent = tr("Your session ends in {time} unless you stay signed in.").replace("{time}", `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`);
     };
 
     stay.addEventListener("click", ping);
@@ -167,21 +184,39 @@
     tick();
   }
 
-  // scanNetwork shows the spinner while the server sweeps the network, then swaps in the fresh
-  // list. On any failure (offline, session ended) it keeps the list the page came with.
-  async function scanNetwork(section) {
-    const status = section.querySelector(".scanning");
+  // Refresh the discovery list in place so any edits to the device form are preserved.
+  function networkDiscovery(section) {
+    const button = section.querySelector(".refresh");
+    const status = section.querySelector(".scan-status");
     const list = section.querySelector(".nearby-list");
-    status.hidden = false;
-    list.setAttribute("aria-busy", "true");
-    try {
-      const resp = await fetch("/discovered", { cache: "no-store" });
-      if (resp.ok && !resp.redirected) list.innerHTML = await resp.text();
-    } catch {
-      // Keep what the page showed.
-    }
-    status.hidden = true;
-    list.removeAttribute("aria-busy");
+
+    const scan = async () => {
+      button.disabled = true;
+      button.classList.add("busy");
+      status.textContent = tr("Scanning your network…");
+      list.setAttribute("aria-busy", "true");
+      try {
+        const resp = await fetch("/discovered", { cache: "no-store" });
+        if (resp.redirected) {
+          status.textContent = tr("Sign in again to scan your network.");
+        } else if (!resp.ok) {
+          status.textContent = tr("Couldn't refresh the device list. Try again.");
+        } else {
+          list.innerHTML = await resp.text();
+          status.textContent = tr("Device list updated.");
+        }
+      } catch {
+        status.textContent = tr("Couldn't refresh the device list. Try again.");
+      } finally {
+        list.removeAttribute("aria-busy");
+        button.classList.remove("busy");
+        button.disabled = false;
+      }
+    };
+
+    button.addEventListener("click", scan);
+    button.hidden = false;
+    scan();
   }
 
   // deviceForm wires one add/edit form: the icon picker, the web app rows and Cancel.
@@ -239,7 +274,7 @@
       const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
       use.setAttribute("href", "/static/icons.svg#desktop");
       svg.append(use);
-      return [svg, Object.assign(document.createElement("span"), { className: "cap", textContent: "Choose icon" })];
+      return [svg, Object.assign(document.createElement("span"), { className: "cap", textContent: tr("Choose icon") })];
     };
     name.addEventListener("input", () => {
       const value = name.value.trim().toLowerCase();
