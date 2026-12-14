@@ -4,6 +4,7 @@
 package proxy
 
 import (
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -11,6 +12,7 @@ import (
 	"net/url"
 
 	"github.com/tecnologer/dns-home/internal/arp"
+	"github.com/tecnologer/dns-home/internal/i18n"
 	"github.com/tecnologer/dns-home/internal/store"
 )
 
@@ -35,13 +37,13 @@ func (prx *Proxy) ServeHTTP(writer http.ResponseWriter, req *http.Request) {
 
 	dev, found := prx.store.Snapshot().Lookup(host)
 	if !found || dev.Port == 0 || dev.TLS { // TLS services go through the TLS proxy
-		http.Error(writer, "dns-home: no device with a port is called "+host, http.StatusNotFound)
+		http.Error(writer, i18n.T("dns-home: no device with a port is called ")+host, http.StatusNotFound)
 		return
 	}
 
 	addr, found := dev.Addr(prx.arp.Lookup)
 	if !found {
-		http.Error(writer, "dns-home: "+dev.Name+" is not on the network right now", http.StatusBadGateway)
+		http.Error(writer, fmt.Sprintf(i18n.T("dns-home: %s is not on the network right now"), dev.Name), http.StatusBadGateway)
 		return
 	}
 

@@ -12,6 +12,7 @@ import (
 
 	"github.com/miekg/dns"
 	"github.com/tecnologer/dns-home/internal/arp"
+	"github.com/tecnologer/dns-home/internal/i18n"
 	"github.com/tecnologer/dns-home/internal/store"
 )
 
@@ -130,7 +131,7 @@ func (srv *Server) lead(ctx context.Context, req *dns.Msg, upstreams []string, k
 	case srv.slots <- struct{}{}:
 		defer func() { <-srv.slots }()
 	default:
-		slog.Warn("dns: too many upstream lookups at once")
+		slog.Warn(i18n.T("dns: too many upstream lookups at once"))
 
 		return srv.cache.finish(key, lookup, nil)
 	}
@@ -140,7 +141,7 @@ func (srv *Server) lead(ctx context.Context, req *dns.Msg, upstreams []string, k
 
 	resp, err := srv.race(ctx, req, upstreams)
 	if err != nil {
-		slog.Warn("dns: no upstream answered", "error", err)
+		slog.Warn(i18n.T("dns: no upstream answered"), "error", err)
 	}
 
 	return srv.cache.finish(key, lookup, resp)

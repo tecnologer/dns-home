@@ -19,6 +19,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/tecnologer/dns-home/internal/i18n"
 )
 
 const (
@@ -38,22 +40,22 @@ func LoadOrCreate(dir string) (tls.Certificate, string, error) {
 
 	certPEM, keyPEM, err := newSelfSigned()
 	if err != nil {
-		return tls.Certificate{}, "", fmt.Errorf("generating a self-signed certificate: %w", err)
+		return tls.Certificate{}, "", fmt.Errorf(i18n.T("generating a self-signed certificate: %w"), err)
 	}
 
 	err = os.WriteFile(keyPath, keyPEM, 0o600)
 	if err != nil {
-		return tls.Certificate{}, "", fmt.Errorf("writing key: %w", err)
+		return tls.Certificate{}, "", fmt.Errorf(i18n.T("writing key: %w"), err)
 	}
 
 	err = os.WriteFile(certPath, certPEM, 0o644)
 	if err != nil {
-		return tls.Certificate{}, "", fmt.Errorf("writing certificate: %w", err)
+		return tls.Certificate{}, "", fmt.Errorf(i18n.T("writing certificate: %w"), err)
 	}
 
 	cert, err = tls.X509KeyPair(certPEM, keyPEM)
 	if err != nil {
-		return tls.Certificate{}, "", fmt.Errorf("loading new certificate: %w", err)
+		return tls.Certificate{}, "", fmt.Errorf(i18n.T("loading new certificate: %w"), err)
 	}
 
 	return cert, Fingerprint(cert.Certificate[0]), nil
@@ -63,12 +65,12 @@ func LoadOrCreate(dir string) (tls.Certificate, string, error) {
 func newSelfSigned() ([]byte, []byte, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		return nil, nil, fmt.Errorf("generating key: %w", err)
+		return nil, nil, fmt.Errorf(i18n.T("generating key: %w"), err)
 	}
 
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), serialBits))
 	if err != nil {
-		return nil, nil, fmt.Errorf("generating serial: %w", err)
+		return nil, nil, fmt.Errorf(i18n.T("generating serial: %w"), err)
 	}
 
 	host, _ := os.Hostname()
@@ -90,12 +92,12 @@ func newSelfSigned() ([]byte, []byte, error) {
 
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {
-		return nil, nil, fmt.Errorf("creating certificate: %w", err)
+		return nil, nil, fmt.Errorf(i18n.T("creating certificate: %w"), err)
 	}
 
 	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
-		return nil, nil, fmt.Errorf("encoding key: %w", err)
+		return nil, nil, fmt.Errorf(i18n.T("encoding key: %w"), err)
 	}
 
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
@@ -151,14 +153,14 @@ func LANIP(ctx context.Context) string {
 func localAddrToward(ctx context.Context, target string) (netip.Addr, error) {
 	conn, err := (&net.Dialer{}).DialContext(ctx, "udp4", target)
 	if err != nil {
-		return netip.Addr{}, fmt.Errorf("finding the route to %s: %w", target, err)
+		return netip.Addr{}, fmt.Errorf(i18n.T("finding the route to %s: %w"), target, err)
 	}
 
 	defer func() { _ = conn.Close() }()
 
 	addrPort, err := netip.ParseAddrPort(conn.LocalAddr().String())
 	if err != nil {
-		return netip.Addr{}, fmt.Errorf("reading the local address: %w", err)
+		return netip.Addr{}, fmt.Errorf(i18n.T("reading the local address: %w"), err)
 	}
 
 	return addrPort.Addr().Unmap(), nil

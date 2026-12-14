@@ -16,10 +16,12 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
 	"github.com/tecnologer/dns-home/internal/auth"
+	"github.com/tecnologer/dns-home/internal/i18n"
 	"github.com/tecnologer/dns-home/internal/store"
 )
 
@@ -33,7 +35,7 @@ const (
 	serverDeviceName = "dns-home"
 )
 
-var errAlreadySetUp = errors.New("already configured")
+const errAlreadySetUp = i18n.MessageError("already configured")
 
 // --- step 1: the admin account ---
 
@@ -51,13 +53,18 @@ func (web *Web) setupGet(writer http.ResponseWriter, req *http.Request) {
 	}
 
 	if !localClient(req) {
-		http.Error(writer, "setup is only available from the local network", http.StatusForbidden)
+		http.Error(writer, i18n.T("setup is only available from the local network"), http.StatusForbidden)
+		return
+	}
+
+	if !i18n.Supported(web.store.Snapshot().Language) || req.URL.Query().Has("language") {
+		web.render(writer, http.StatusOK, "language.html", map[string]any{"Title": "Language"})
 		return
 	}
 
 	key, err := totp.Generate(totp.GenerateOpts{Issuer: totpIssuer, AccountName: "admin"})
 	if err != nil {
-		http.Error(writer, "internal error", http.StatusInternalServerError)
+		http.Error(writer, i18n.T("internal error"), http.StatusInternalServerError)
 		return
 	}
 
@@ -102,7 +109,12 @@ func (web *Web) setupPost(writer http.ResponseWriter, req *http.Request) {
 		web.renderAlreadySetUp(writer)
 		return
 	case !localClient(req):
-		http.Error(writer, "setup is only available from the local network", http.StatusForbidden)
+		http.Error(writer, i18n.T("setup is only available from the local network"), http.StatusForbidden)
+		return
+	}
+
+	if !i18n.Supported(web.store.Snapshot().Language) {
+		http.Redirect(writer, req, "/setup", http.StatusSeeOther)
 		return
 	}
 
@@ -140,7 +152,7 @@ func (web *Web) setupPost(writer http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	slog.Info("web: admin account created", "client", clientIP(req))
+	slog.Info(i18n.T("web: admin account created"), "client", clientIP(req))
 	web.startSession(writer, req, web.sess.Create(time.Now()))
 	http.Redirect(writer, req, "/setup/mode?created=1", http.StatusSeeOther)
 }
@@ -155,11 +167,11 @@ func (web *Web) renderAlreadySetUp(writer http.ResponseWriter) {
 func checkNewPassword(password, confirm string) error {
 	switch {
 	case len(password) < minPasswordLen:
-		return fmt.Errorf("use at least %d characters for the password", minPasswordLen)
+		return fmt.Errorf(i18n.T("use at least %d characters for the password"), minPasswordLen)
 	case len(password) > maxPasswordLen:
-		return fmt.Errorf("use at most %d characters for the password", maxPasswordLen)
+		return fmt.Errorf(i18n.T("use at most %d characters for the password"), maxPasswordLen)
 	case password != confirm:
-		return errors.New("the two passwords don't match")
+		return errors.New(i18n.T("the two passwords don't match"))
 	}
 
 	return nil
@@ -172,7 +184,9 @@ func sentence(err error) string {
 		return text
 	}
 
-	return strings.ToUpper(text[:1]) + strings.TrimSuffix(text[1:], ".") + "."
+	_, size := utf8.DecodeRuneInString(text)
+
+	return strings.ToUpper(text[:size]) + strings.TrimSuffix(text[size:], ".") + "."
 }
 
 // --- the wizard after step 1 ---
@@ -181,7 +195,7 @@ func sentence(err error) string {
 func (web *Web) wizard(next http.HandlerFunc) http.HandlerFunc {
 	return func(writer http.ResponseWriter, req *http.Request) {
 		if !localClient(req) {
-			http.Error(writer, "setup is only available from the local network", http.StatusForbidden)
+			http.Error(writer, i18n.T("setup is only available from the local network"), http.StatusForbidden)
 			return
 		}
 
@@ -295,7 +309,7 @@ func (web *Web) setupDeviceGet(writer http.ResponseWriter, req *http.Request) {
 
 	switch req.URL.Query().Get("saved") {
 	case "express":
-		msg = fmt.Sprintf("Settings saved: devices are named NAME.%s and other lookups go to %s.",
+		msg = fmt.Sprintf(i18n.T("Settings saved: devices are named NAME.%s and other lookups go to %s."),
 			state.Domain, providerName(state.Upstreams))
 		note = "Default"
 	case "custom":

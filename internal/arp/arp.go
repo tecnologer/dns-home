@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tecnologer/dns-home/internal/i18n"
 )
 
 // arpEntry matches an IPv4/MAC pair in `arp -a` output on macOS
@@ -129,7 +131,7 @@ func (nt *NeighbourTable) Rescan(ctx context.Context) {
 func (nt *NeighbourTable) refresh(ctx context.Context) {
 	table, err := nt.read(ctx)
 	if err != nil {
-		slog.Warn("arp: refresh failed", "error", err)
+		slog.Warn(i18n.T("arp: refresh failed"), "error", err)
 		return
 	}
 
@@ -160,7 +162,7 @@ func (nt *NeighbourTable) read(ctx context.Context) (map[string]netip.Addr, erro
 
 		out, err := exec.CommandContext(ctx, "arp", "-a").Output()
 		if err != nil {
-			return nil, fmt.Errorf("running arp -a: %w", err)
+			return nil, fmt.Errorf(i18n.T("running arp -a: %w"), err)
 		}
 
 		return parseArpCmd(bytes.NewReader(out)), nil
@@ -168,7 +170,7 @@ func (nt *NeighbourTable) read(ctx context.Context) (map[string]netip.Addr, erro
 
 	file, err := os.Open(nt.path)
 	if err != nil {
-		return nil, fmt.Errorf("opening %s: %w", nt.path, err)
+		return nil, fmt.Errorf(i18n.T("opening %s: %w"), nt.path, err)
 	}
 
 	defer func() { _ = file.Close() }()
@@ -263,7 +265,7 @@ func sweep(ctx context.Context) {
 
 	packetConn, err := listener.ListenPacket(ctx, "udp4", ":0")
 	if err != nil {
-		slog.Warn("arp: sweep failed", "error", err)
+		slog.Warn(i18n.T("arp: sweep failed"), "error", err)
 		return
 	}
 
@@ -299,7 +301,7 @@ func sweepTargets(prefix netip.Prefix) iter.Seq[netip.Addr] {
 func sweepPrefixes() []netip.Prefix {
 	addrs, err := net.InterfaceAddrs()
 	if err != nil {
-		slog.Warn("arp: sweep failed", "error", err)
+		slog.Warn(i18n.T("arp: sweep failed"), "error", err)
 		return nil
 	}
 

@@ -1,26 +1,26 @@
 {{template "top" .}}
 <div class="card narrow">
   <img class="logo" src="/static/logo.svg" alt="" width="48" height="48">
-  <h1>How do you want to set up DNS?</h1>
+  <h1>{{tr "How do you want to set up DNS?"}}</h1>
   {{template "setup-steps" .Steps}}
-  <p class="step-text">Step 2 of 4: Setup type</p>
+  <p class="step-text">{{tr "Step 2 of 4: Setup type"}}</p>
 
   <form method="post" action="/setup/express" class="option">
-    <h2>Express (recommended)</h2>
-    <p class="hint">Use the default settings: devices are named NAME.home.arpa and other lookups go to Quad9, which blocks known malicious sites.</p>
-    <button class="btn primary" autofocus>Use Express</button>
+    <h2>{{tr "Express (recommended)"}}</h2>
+    <p class="hint">{{tr "Use the default settings: devices are named NAME.home.arpa and other lookups go to Quad9, which blocks known malicious sites."}}</p>
+    <button class="btn primary" autofocus>{{tr "Use Express"}}</button>
   </form>
 
   <form method="get" action="/setup/domain" class="option">
-    <h2>Custom</h2>
-    <p class="hint">Choose the local domain and the DNS provider yourself (you can test their speed from this server), then review before saving.</p>
-    <button class="btn ghost">Choose settings</button>
+    <h2>{{tr "Custom"}}</h2>
+    <p class="hint">{{tr "Choose the local domain and the DNS provider yourself (you can test their speed from this server), then review before saving."}}</p>
+    <button class="btn ghost">{{tr "Choose settings"}}</button>
   </form>
 
-  {{if .Keep}}<p><a href="/setup/device">Keep my saved settings and go to the last step</a></p>
-  <p class="hint">Devices are named NAME.{{.Domain}} and lookups go to {{.Provider}}.</p>{{end}}
+  {{if .Keep}}<p><a href="/setup/device">{{tr "Keep my saved settings and go to the last step"}}</a></p>
+  <p class="hint">{{tr "Devices are named NAME."}}{{.Domain}} {{tr "and lookups go to"}} {{.Provider}}.</p>{{end}}
 
-  <p class="hint">You can change everything later in Settings.</p>
+  <p class="hint">{{tr "You can change everything later in Settings."}}</p>
   {{template "setup-skip-link"}}
 </div>
 {{template "bottom"}}

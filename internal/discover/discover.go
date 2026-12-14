@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
+	"github.com/tecnologer/dns-home/internal/i18n"
 	"github.com/tecnologer/dns-home/internal/store"
 )
 
@@ -235,7 +236,7 @@ func (disc *Discoverer) setMDNSName(host Host, name string, now time.Time) {
 	tracked.askedAt, tracked.mdnsName = now, name
 
 	if name != "" {
-		slog.Debug("discover: mDNS name", "mac", host.MAC, "name", name)
+		slog.Debug(i18n.T("discover: mDNS name"), "mac", host.MAC, "name", name)
 	}
 }
 
@@ -245,7 +246,7 @@ func (disc *Discoverer) setDHCPName(mac, name string, now time.Time) {
 
 	disc.dhcp[mac] = dhcpName{name: name, seen: now}
 
-	slog.Debug("discover: DHCP hostname", "mac", mac, "name", name)
+	slog.Debug(i18n.T("discover: DHCP hostname"), "mac", mac, "name", name)
 }
 
 // mdnsName asks the device at addr for its name with a unicast mDNS reverse lookup (RFC 6762

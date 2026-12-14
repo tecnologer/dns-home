@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
+	"github.com/tecnologer/dns-home/internal/i18n"
 )
 
 // ednsSize is the UDP payload size dns-home advertises, both to upstreams and to clients
@@ -18,9 +19,9 @@ const ednsSize = 1232
 // hedgeDelay is how long an upstream has before the next one is asked as well.
 const hedgeDelay = 100 * time.Millisecond
 
-var (
-	errMismatch    = errors.New("reply does not match the query")
-	errNoUpstreams = errors.New("no upstreams configured")
+const (
+	errMismatch    = i18n.MessageError("reply does not match the query")
+	errNoUpstreams = i18n.MessageError("no upstreams configured")
 )
 
 type attempt struct {
@@ -141,12 +142,12 @@ func (srv *Server) exchange(ctx context.Context, req *dns.Msg, upstream string) 
 	}
 
 	if err != nil {
-		return nil, fmt.Errorf("asking %s: %w", upstream, err)
+		return nil, fmt.Errorf(i18n.T("asking %s: %w"), upstream, err)
 	}
 
 	err = checkReply(query, resp)
 	if err != nil {
-		return nil, fmt.Errorf("asking %s: %w", upstream, err)
+		return nil, fmt.Errorf(i18n.T("asking %s: %w"), upstream, err)
 	}
 
 	return resp, nil
@@ -158,7 +159,7 @@ func (srv *Server) exchange(ctx context.Context, req *dns.Msg, upstream string) 
 func ask(ctx context.Context, client *dns.Client, query *dns.Msg, upstream string) (*dns.Msg, error) {
 	conn, err := client.DialContext(ctx, upstream)
 	if err != nil {
-		return nil, fmt.Errorf("dialing: %w", err)
+		return nil, fmt.Errorf(i18n.T("dialing: %w"), err)
 	}
 
 	defer func() { _ = conn.Close() }()
@@ -168,7 +169,7 @@ func ask(ctx context.Context, client *dns.Client, query *dns.Msg, upstream strin
 
 	resp, _, err := client.ExchangeWithConnContext(ctx, query, conn)
 	if err != nil {
-		return nil, fmt.Errorf("exchanging: %w", err)
+		return nil, fmt.Errorf(i18n.T("exchanging: %w"), err)
 	}
 
 	return resp, nil

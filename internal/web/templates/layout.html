@@ -1,91 +1,91 @@
 {{define "top"}}<!doctype html>
-<html lang="en">
+<html lang="{{.Language}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>DNS-Home: {{.Title}}</title>
+<title>DNS-Home: {{tr .Title}}</title>
 <link rel="icon" href="/static/logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/style.css">
-<script src="/static/app.js"></script>
+<script data-messages="{{.Messages}}" src="/static/app.js"></script>
 </head>
 <body{{if .Nav}} data-idle="{{.Idle}}"{{end}}>
 {{if .Nav}}<header class="topbar">
   <a class="brand" href="/"><img src="/static/logo.svg" alt="DNS-Home" width="28" height="28"></a>
-  <nav aria-label="Main">
-    <a href="/"{{if eq .Title "Devices"}} aria-current="page"{{end}}>Devices</a>
-    <a href="/settings"{{if eq .Title "Settings"}} aria-current="page"{{end}}>Settings</a>
+  <nav aria-label="{{tr "Main"}}">
+    <a href="/"{{if eq .Title "Devices"}} aria-current="page"{{end}}>{{tr "Devices"}}</a>
+    <a href="/settings"{{if eq .Title "Settings"}} aria-current="page"{{end}}>{{tr "Settings"}}</a>
   </nav>
-  <div class="theme" role="group" aria-label="Theme" hidden>
-    <button type="button" value="system" title="Match system"><svg class="i"><use href="/static/icons.svg#ui-auto"/></svg><span class="sr">System</span></button>
-    <button type="button" value="light" title="Light"><svg class="i"><use href="/static/icons.svg#ui-sun"/></svg><span class="sr">Light</span></button>
-    <button type="button" value="dark" title="Dark"><svg class="i"><use href="/static/icons.svg#ui-moon"/></svg><span class="sr">Dark</span></button>
+  <div class="theme" role="group" aria-label="{{tr "Theme"}}" hidden>
+    <button type="button" value="system" title="{{tr "Match system"}}"><svg class="i"><use href="/static/icons.svg#ui-auto"/></svg><span class="sr">{{tr "System"}}</span></button>
+    <button type="button" value="light" title="{{tr "Light"}}"><svg class="i"><use href="/static/icons.svg#ui-sun"/></svg><span class="sr">{{tr "Light"}}</span></button>
+    <button type="button" value="dark" title="{{tr "Dark"}}"><svg class="i"><use href="/static/icons.svg#ui-moon"/></svg><span class="sr">{{tr "Dark"}}</span></button>
   </div>
-  <form method="post" action="/logout"><button class="btn ghost"><svg class="i"><use href="/static/icons.svg#ui-logout"/></svg>Log out</button></form>
+  <form method="post" action="/logout"><button class="btn ghost"><svg class="i"><use href="/static/icons.svg#ui-logout"/></svg>{{tr "Log out"}}</button></form>
 </header>{{end}}
-{{if .Nav}}<p class="alert warn session-warn" role="status" hidden><span class="left"></span> <button type="button" class="btn">Stay signed in</button></p>{{end}}
+{{if .Nav}}<p class="alert warn session-warn" role="status" hidden><span class="left"></span> <button type="button" class="btn">{{tr "Stay signed in"}}</button></p>{{end}}
 <main{{if not .Nav}} class="center"{{end}}>
-{{with .Error}}<p class="alert error" role="alert">{{.}}</p>{{end}}
-{{with .Msg}}<p class="alert ok" role="status">{{.}}</p>{{end}}
-{{range .Warnings}}<p class="alert warn" role="status">Heads up: {{.}}</p>{{end}}
+{{with .Error}}<p class="alert error" role="alert">{{tr .}}</p>{{end}}
+{{with .Msg}}<p class="alert ok" role="status">{{tr .}}</p>{{end}}
+{{range .Warnings}}<p class="alert warn" role="status">{{tr "Heads up:"}} {{tr .}}</p>{{end}}
 {{end}}
 
 {{define "bottom"}}</main>
 </body>
 </html>{{end}}
 
-{{define "setup-steps"}}<ol class="progress" aria-label="Setup progress">{{range .}}<li{{if .Current}} aria-current="step"{{end}}{{if .Done}} class="done"{{end}}>{{.Name}}{{with .Note}} <small>{{.}}</small>{{end}}{{if .Done}}<span class="sr"> (done)</span>{{end}}</li>{{end}}</ol>{{end}}
+{{define "setup-steps"}}<ol class="progress" aria-label="{{tr "Setup progress"}}">{{range .}}<li{{if .Current}} aria-current="step"{{end}}{{if .Done}} class="done"{{end}}>{{tr .Name}}{{with .Note}} <small>{{tr .}}</small>{{end}}{{if .Done}}<span class="sr"> {{tr "(done)"}}</span>{{end}}</li>{{end}}</ol>{{end}}
 
-{{define "setup-skip-link"}}<p class="setup-footer"><a href="/setup/skip">Skip setup</a></p>{{end}}
-{{define "setup-footer"}}<p class="setup-footer"><a href="{{.}}">Back</a> <a href="/setup/skip">Skip setup</a></p>{{end}}
+{{define "setup-skip-link"}}<p class="setup-footer"><a href="/setup/skip">{{tr "Skip setup"}}</a></p>{{end}}
+{{define "setup-footer"}}<p class="setup-footer"><a href="{{.}}">{{tr "Back"}}</a> <a href="/setup/skip">{{tr "Skip setup"}}</a></p>{{end}}
 
 {{define "avatar"}}{{if eq .IconKind "upload"}}<img class="avatar" src="/icons/{{.SavedIcon}}" alt="" width="48" height="48">{{else if eq .IconKind "builtin"}}<span class="avatar"><svg class="i"><use href="/static/icons.svg#{{.SavedIcon}}"/></svg></span>{{else}}<span class="avatar hue-{{.Hue}}">{{.Initial}}</span>{{end}}{{end}}
 
 {{define "pick-face"}}{{if eq .PickKind "upload"}}<img class="face" src="/icons/{{.Icon}}" alt="">{{else if eq .PickKind "builtin"}}<span class="face"><svg class="i"><use href="/static/icons.svg#{{.Icon}}"/></svg></span>{{else}}{{template "auto-face" .}}{{end}}{{end}}
 
-{{define "auto-face"}}<span class="face auto{{if .Name}} hue-{{.Hue}}{{else}} empty{{end}}">{{if .Name}}{{.Initial}}{{else}}<svg class="i"><use href="/static/icons.svg#desktop"/></svg><span class="cap">Choose icon</span>{{end}}</span>{{end}}
+{{define "auto-face"}}<span class="face auto{{if .Name}} hue-{{.Hue}}{{else}} empty{{end}}">{{if .Name}}{{.Initial}}{{else}}<svg class="i"><use href="/static/icons.svg#desktop"/></svg><span class="cap">{{tr "Choose icon"}}</span>{{end}}</span>{{end}}
 
 {{define "device-form"}}
 <div class="identity">
   <details class="iconpick">
-    <summary class="iconbtn" title="Change icon">
+    <summary class="iconbtn" title="{{tr "Change icon"}}">
       <span class="current">{{template "pick-face" .}}</span>
-      <span class="sr">Icon: {{.IconLabel}}. Change icon</span>
+      <span class="sr">{{tr "Icon:"}} {{tr .IconLabel}}{{tr ". Change icon"}}</span>
       <svg class="i corner"><use href="/static/icons.svg#ui-chevron"/></svg>
     </summary>
     <fieldset class="menu">
-      <legend class="sr">Icon</legend>
+      <legend class="sr">{{tr "Icon"}}</legend>
       <div class="tiles">
-        <label class="choice" title="Automatic: the name's first letter"><input type="radio" name="icon" value=""{{if eq .Icon ""}} checked{{end}}>{{template "auto-face" .}}<span class="sr">Automatic, the name's first letter</span></label>
-        {{if eq .IconKind "upload"}}<label class="choice" title="Current image"><input type="radio" name="icon" value="{{.SavedIcon}}"{{if eq .Icon .SavedIcon}} checked{{end}}><img class="face" src="/icons/{{.SavedIcon}}" alt=""><span class="sr">Current image</span></label>{{end}}
-        {{$icon := .Icon}}{{range .Icons}}<label class="choice" title="{{.Label}}"><input type="radio" name="icon" value="{{.Name}}"{{if eq $icon .Name}} checked{{end}}><span class="face"><svg class="i"><use href="/static/icons.svg#{{.Name}}"/></svg></span><span class="sr">{{.Label}}</span></label>
+        <label class="choice" title="{{tr "Automatic: the name's first letter"}}"><input type="radio" name="icon" value=""{{if eq .Icon ""}} checked{{end}}>{{template "auto-face" .}}<span class="sr">{{tr "Automatic, the name's first letter"}}</span></label>
+        {{if eq .IconKind "upload"}}<label class="choice" title="{{tr "Current image"}}"><input type="radio" name="icon" value="{{.SavedIcon}}"{{if eq .Icon .SavedIcon}} checked{{end}}><img class="face" src="/icons/{{.SavedIcon}}" alt=""><span class="sr">{{tr "Current image"}}</span></label>{{end}}
+        {{$icon := .Icon}}{{range .Icons}}<label class="choice" title="{{tr .Label}}"><input type="radio" name="icon" value="{{.Name}}"{{if eq $icon .Name}} checked{{end}}><span class="face"><svg class="i"><use href="/static/icons.svg#{{.Name}}"/></svg></span><span class="sr">{{tr .Label}}</span></label>
         {{end}}
       </div>
-      <label class="upload" title="PNG, JPEG or GIF, up to 2 MB"><input type="file" name="icon_file" accept="image/png,image/jpeg,image/gif"><svg class="i"><use href="/static/icons.svg#ui-upload"/></svg>Upload image…</label>
+      <label class="upload" title="{{tr "PNG, JPEG or GIF, up to 2 MB"}}"><input type="file" name="icon_file" accept="image/png,image/jpeg,image/gif"><svg class="i"><use href="/static/icons.svg#ui-upload"/></svg>{{tr "Upload image…"}}</label>
     </fieldset>
   </details>
-  <label class="f-name">Name
-    <input name="name" value="{{.Name}}" placeholder="laptop" required autocomplete="off" spellcheck="false">
+  <label class="f-name">{{tr "Name"}}
+    <input name="name" value="{{.Name}}" placeholder="{{tr "laptop"}}" required autocomplete="off" spellcheck="false">
   </label>
-  <label class="f-target">IP or MAC address
-    <input name="target" value="{{.Target}}" placeholder="192.168.1.20 or aa:bb:cc:dd:ee:ff" required autocomplete="off" spellcheck="false" aria-describedby="help-{{.Path}}">
+  <label class="f-target">{{tr "IP or MAC address"}}
+    <input name="target" value="{{.Target}}" placeholder="{{tr "192.168.1.20 or aa:bb:cc:dd:ee:ff"}}" required autocomplete="off" spellcheck="false" aria-describedby="help-{{.Path}}">
   </label>
-  <small class="f-help" id="help-{{.Path}}">A MAC follows the device when its IP changes.</small>
+  <small class="f-help" id="help-{{.Path}}">{{tr "A MAC follows the device when its IP changes."}}</small>
 </div>
 <fieldset class="apps">
-  <legend>Services <span class="opt">optional</span></legend>
-  <div class="app-head" aria-hidden="true"><span>Name</span><span>Port</span><span>Type</span></div>
+  <legend>{{tr "Services"}} <span class="opt">{{tr "optional"}}</span></legend>
+  <div class="app-head" aria-hidden="true"><span>{{tr "Name"}}</span><span>{{tr "Port"}}</span><span>{{tr "Type"}}</span></div>
   <div class="app-rows">
     {{range .FormRows}}<div class="app-row">
-      <input name="svc_name" value="{{.Name}}" placeholder="moonraker" aria-label="Service name" pattern="[A-Za-z0-9]+(-+[A-Za-z0-9]+)*" title="Letters, digits or hyphens" autocomplete="off" spellcheck="false">
-      <input name="svc_port" value="{{.Port}}" placeholder="7125" aria-label="Port" type="number" min="1" max="65535" inputmode="numeric">
-      <select name="svc_kind" aria-label="Type">{{range .Protocols}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
-      <button type="button" class="btn ghost remove" title="Remove service" hidden><svg class="i"><use href="/static/icons.svg#ui-trash"/></svg><span class="sr">Remove service</span></button>
-      {{if .Host}}<p class="app-url">{{with .URL}}<a href="{{.}}" target="_blank" rel="noopener">{{.}}<svg class="i"><use href="/static/icons.svg#ui-external"/></svg></a>{{else}}<code>{{.Host}}:{{.Port}}</code>{{end}} {{with .Resolved}}→ <code>{{.}}</code> {{end}}{{if .Up}}<span class="pill on">Up</span>{{else if .Resolved}}<span class="pill off" title="Nothing accepted a connection on this port">Down</span>{{else}}<span class="pill off">Device offline</span>{{end}}</p>{{end}}
+      <input name="svc_name" value="{{.Name}}" placeholder="moonraker" aria-label="{{tr "Service name"}}" pattern="[A-Za-z0-9]+(-+[A-Za-z0-9]+)*" title="{{tr "Letters, digits or hyphens"}}" autocomplete="off" spellcheck="false">
+      <input name="svc_port" value="{{.Port}}" placeholder="7125" aria-label="{{tr "Port"}}" type="number" min="1" max="65535" inputmode="numeric">
+      <select name="svc_kind" aria-label="{{tr "Type"}}">{{range .Protocols}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{tr .Label}}</option>{{end}}</select>
+      <button type="button" class="btn ghost remove" title="{{tr "Remove service"}}" hidden><svg class="i"><use href="/static/icons.svg#ui-trash"/></svg><span class="sr">{{tr "Remove service"}}</span></button>
+      {{if .Host}}<p class="app-url">{{with .URL}}<a href="{{.}}" target="_blank" rel="noopener">{{.}}<svg class="i"><use href="/static/icons.svg#ui-external"/></svg></a>{{else}}<code>{{.Host}}:{{.Port}}</code>{{end}} {{with .Resolved}}→ <code>{{.}}</code> {{end}}{{if .Up}}<span class="pill on">{{tr "Up"}}</span>{{else if .Resolved}}<span class="pill off" title="{{tr "Nothing accepted a connection on this port"}}">{{tr "Down"}}</span>{{else}}<span class="pill off">{{tr "Device offline"}}</span>{{end}}</p>{{end}}
     </div>
     {{end}}
   </div>
-  <button type="button" class="btn ghost add-app" hidden><svg class="i"><use href="/static/icons.svg#ui-plus"/></svg>Add service</button>
-  <small>Each answers as NAME.{{if .Name}}{{.Name}}{{else}}DEVICE{{end}}. {{if .TLSProxy}}HTTP and HTTPS services open without a port, through this server; every other type (SSH, MQTT…){{else}}HTTP services open on port 80 through this server; every other type (HTTPS, SSH, MQTT…){{end}} resolves straight to the device, so clients give the port.</small>
+  <button type="button" class="btn ghost add-app" hidden><svg class="i"><use href="/static/icons.svg#ui-plus"/></svg>{{tr "Add service"}}</button>
+  <small>{{tr "Each answers as NAME."}}{{if .Name}}{{.Name}}{{else}}{{tr "DEVICE"}}{{end}}. {{if .TLSProxy}}{{tr "HTTP and HTTPS services open without a port, through this server; every other type (SSH, MQTT…)"}}{{else}}{{tr "HTTP services open on port 80 through this server; every other type (HTTPS, SSH, MQTT…)"}}{{end}} {{tr "resolves straight to the device, so clients give the port."}}</small>
 </fieldset>
 {{end}}

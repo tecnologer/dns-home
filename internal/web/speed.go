@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tecnologer/dns-home/internal/i18n"
 	"github.com/tecnologer/dns-home/internal/resolver"
 	"github.com/tecnologer/dns-home/internal/store"
 )
@@ -232,10 +233,10 @@ func speedAge(now time.Time, raw string) (string, bool) {
 	case age < -speedJustNow || age > speedShownFor:
 		return "", false
 	case age < speedJustNow:
-		return "just now", true
+		return i18n.T("just now"), true
 	case age < time.Minute:
-		return fmt.Sprintf("%d s ago", int(age.Seconds())), true
+		return fmt.Sprintf(i18n.T("%d s ago"), int(age.Seconds())), true
 	default:
-		return fmt.Sprintf("%d min ago", int(age.Minutes())), true
+		return fmt.Sprintf(i18n.T("%d min ago"), int(age.Minutes())), true
 	}
 }

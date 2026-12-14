@@ -78,7 +78,11 @@ Any other `install` flag from [Ports](#ports) works the same way.
 
 Open the printed URL from a device on the same network. Your browser will show a certificate warning. That's expected, because the Pi signs its own certificate. To be sure you're talking to your Pi, compare the fingerprint shown in the browser's certificate details with the one `install` printed, then continue.
 
-On the setup page:
+First choose **English** (default) or **Español**. The server saves the language immediately, before you create the admin account. Change it later under **Settings → Language**. This affects the web UI, application logs and errors for everyone. Operating system and third-party diagnostics keep their original wording.
+
+See [Adding a language](internal/i18n/README.md) to contribute a translation.
+
+Then create the administrator account.
 
 1. Choose a password of at least 12 characters.
 2. Scan the QR code with your authenticator app.

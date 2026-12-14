@@ -1,69 +1,74 @@
 {{template "top" .}}
-<div class="page-head"><div><h1>Settings</h1></div></div>
+<div class="page-head"><div><h1>{{tr "Settings"}}</h1></div></div>
+
+<form method="post" action="/settings/language" class="card">
+  {{template "language" .}}
+  <div class="form-actions"><button class="btn primary">{{tr "Save language"}}</button></div>
+</form>
 
 <form method="post" action="/settings" class="card">
   <h2>DNS</h2>
-  <p class="hint">How devices are named and where every other lookup goes.</p>
+  <p class="hint">{{tr "How devices are named and where every other lookup goes."}}</p>
   <div class="fields">
-    <label>Local domain
+    <label>{{tr "Local domain"}}
       <input name="domain" value="{{.Domain}}" required spellcheck="false">
-      <small>Devices answer as <code>NAME.{{.Domain}}</code>. <code>home.arpa</code> is reserved for home networks.</small>
+      <small>{{tr "Devices answer as"}} <code>{{tr "NAME."}}{{.Domain}}</code>. <code>home.arpa</code> {{tr "is reserved for home networks."}}</small>
     </label>
-    <label>Upstream DNS servers
+    <label>{{tr "Upstream DNS servers"}}
       <input name="upstreams" value="{{.Upstreams}}" required spellcheck="false">
-      <small>Used for every name that isn't a device. Use two addresses of one provider, so every answer follows the same rules: <code>9.9.9.9, 149.112.112.112</code> (Quad9, blocks malicious sites) or <code>8.8.8.8, 8.8.4.4</code> (Google, unfiltered). Avoid your router: it's usually a slow forwarder.</small>
+      <small>{{tr "Used for every name that isn't a device. Use two addresses of one provider, so every answer follows the same rules:"}} <code>9.9.9.9, 149.112.112.112</code> {{tr "(Quad9, blocks malicious sites) or"}} <code>8.8.8.8, 8.8.4.4</code> {{tr "(Google, unfiltered). Avoid your router: it's usually a slow forwarder."}}</small>
     </label>
   </div>
-  <div class="form-actions"><button class="btn primary">Save DNS settings</button></div>
+  <div class="form-actions"><button class="btn primary">{{tr "Save DNS settings"}}</button></div>
 </form>
 
 {{with .Health}}
 <section class="card">
-  <h2>DNS health</h2>
-  <p class="hint">Lookups for names that aren't devices, since the last restart, {{.Age}}. Reload the page to update.</p>
+  <h2>{{tr "DNS health"}}</h2>
+  <p class="hint">{{tr "Lookups for names that aren't devices, since the last restart,"}} {{.Age}}{{tr ". Reload the page to update."}}</p>
   <dl class="stats">
-    <div><dt>External lookups</dt><dd>{{.External}}</dd></div>
-    <div><dt>Over 1 second</dt><dd>{{.Slow}}</dd></div>
-    <div><dt>Answered from cache</dt><dd>{{.FromPiShare}}</dd></div>
-    <div><dt>Asked a second server</dt><dd>{{.HedgedShare}}</dd></div>
+    <div><dt>{{tr "External lookups"}}</dt><dd>{{.External}}</dd></div>
+    <div><dt>{{tr "Over 1 second"}}</dt><dd>{{.Slow}}</dd></div>
+    <div><dt>{{tr "Answered from cache"}}</dt><dd>{{.FromPiShare}}</dd></div>
+    <div><dt>{{tr "Asked a second server"}}</dt><dd>{{.HedgedShare}}</dd></div>
   </dl>
   <table class="stats">
-    <thead><tr><th>Server</th><th>Typical</th><th>Answered</th><th>Failed</th><th>Status</th></tr></thead>
+    <thead><tr><th>{{tr "Server"}}</th><th>{{tr "Typical"}}</th><th>{{tr "Answered"}}</th><th>{{tr "Failed"}}</th><th>{{tr "Status"}}</th></tr></thead>
     <tbody>
-    {{range .Rows}}<tr><td>{{.Name}}</td><td>{{.Latency}}</td><td>{{.Answered}}</td><td>{{.Failed}}</td><td>{{if .NotResponding}}<span class="pill off">Not responding</span>{{else if .IsSlow}}<span class="pill off">Slow</span>{{end}}</td></tr>
+    {{range .Rows}}<tr><td>{{.Name}}</td><td>{{.Latency}}</td><td>{{.Answered}}</td><td>{{.Failed}}</td><td>{{if .NotResponding}}<span class="pill off">{{tr "Not responding"}}</span>{{else if .IsSlow}}<span class="pill off">{{tr "Slow"}}</span>{{end}}</td></tr>
     {{end}}</tbody>
   </table>
 </section>
 {{end}}
 
 <form method="post" action="/settings/password" class="card">
-  <h2>Change password</h2>
-  <p class="hint">Every other session is signed out afterwards.</p>
+  <h2>{{tr "Change password"}}</h2>
+  <p class="hint">{{tr "Every other session is signed out afterwards."}}</p>
   <div class="fields two">
-    <label>Current password
+    <label>{{tr "Current password"}}
       <input type="password" name="current" autocomplete="current-password" required>
     </label>
-    <label>Authenticator code
+    <label>{{tr "Authenticator code"}}
       <input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required placeholder="123456">
     </label>
-    <label>New password
+    <label>{{tr "New password"}}
       <input type="password" name="password" autocomplete="new-password" minlength="12" required>
-      <small>At least 12 characters.</small>
+      <small>{{tr "At least 12 characters."}}</small>
     </label>
-    <label>Repeat new password
+    <label>{{tr "Repeat new password"}}
       <input type="password" name="confirm" autocomplete="new-password" minlength="12" required>
     </label>
   </div>
-  <div class="form-actions"><button class="btn primary">Change password</button></div>
+  <div class="form-actions"><button class="btn primary">{{tr "Change password"}}</button></div>
 </form>
 
 <section class="card">
-  <h2>About</h2>
+  <h2>{{tr "About"}}</h2>
   <div class="version-row">
-    <p>Running <code>{{.Version}}</code>.{{if not .Latest}} <span class="pill on">Up to date</span>{{end}}</p>
-    {{if not .Latest}}<form method="post" action="/settings/check-update"><button class="btn ghost"><svg class="i"><use href="/static/icons.svg#ui-refresh"/></svg>Check for updates</button></form>
-    {{- else if .CanUpdate}}<form method="post" action="/settings/update"><button class="btn primary">Update to {{.Latest}}</button></form>{{end}}
+    <p>{{tr "Running"}} <code>{{.Version}}</code>.{{if not .Latest}} <span class="pill on">{{tr "Up to date"}}</span>{{end}}</p>
+    {{if not .Latest}}<form method="post" action="/settings/check-update"><button class="btn ghost"><svg class="i"><use href="/static/icons.svg#ui-refresh"/></svg>{{tr "Check for updates"}}</button></form>
+    {{- else if .CanUpdate}}<form method="post" action="/settings/update"><button class="btn primary">{{tr "Update to"}} {{.Latest}}</button></form>{{end}}
   </div>
-  {{if and .Latest (not .CanUpdate)}}<p class="alert ok">Version <code>{{.Latest}}</code> is available. On the server, run <code>sudo dns-home update</code>.</p>{{end}}
+  {{if and .Latest (not .CanUpdate)}}<p class="alert ok">{{tr "Version"}} <code>{{.Latest}}</code> {{tr "is available. On the server, run"}} <code>sudo dns-home update</code>.</p>{{end}}
 </section>
 {{template "bottom"}}

@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tecnologer/dns-home/internal/i18n"
 	"github.com/tecnologer/dns-home/internal/service"
 	"github.com/urfave/cli/v3"
 )
@@ -49,35 +50,35 @@ func Run(ctx context.Context, cmd *cli.Command) error {
 
 	tag, err := LatestRelease(ctx, version)
 	if err != nil {
-		return fmt.Errorf("checking for updates: %w", err)
+		return fmt.Errorf(i18n.T("checking for updates: %w"), err)
 	}
 
 	if !Newer(tag, version) {
-		_, _ = fmt.Fprintf(os.Stdout, "dns-home %s is up to date\n", version)
+		_, _ = fmt.Fprintf(os.Stdout, i18n.T("dns-home %s is up to date\n"), version)
 		return nil
 	}
 
 	if cmd.Bool("check") {
-		_, _ = fmt.Fprintf(os.Stdout, "update available: %s -> %s (run: sudo dns-home update)\n", version, tag)
+		_, _ = fmt.Fprintf(os.Stdout, i18n.T("update available: %s -> %s (run: sudo dns-home update)\n"), version, tag)
 		return nil
 	}
 
 	err = service.RequireRoot()
 	if err != nil {
-		return fmt.Errorf("update: %w", err)
+		return fmt.Errorf(i18n.T("update: %w"), err)
 	}
 
 	rel, err := fetchRelease(ctx, tag, version)
 	if err != nil {
-		return fmt.Errorf("fetching %s: %w", tag, err)
+		return fmt.Errorf(i18n.T("fetching %s: %w"), tag, err)
 	}
 
 	err = swapBinary(ctx, rel.bin, version)
 	if err != nil {
-		return fmt.Errorf("installing %s: %w", tag, err)
+		return fmt.Errorf(i18n.T("installing %s: %w"), tag, err)
 	}
 
-	_, _ = fmt.Fprintf(os.Stdout, "updated %s -> %s\n", version, rel.tag)
+	_, _ = fmt.Fprintf(os.Stdout, i18n.T("updated %s -> %s\n"), version, rel.tag)
 
 	return nil
 }
@@ -86,7 +87,7 @@ func Run(ctx context.Context, cmd *cli.Command) error {
 func fetchRelease(ctx context.Context, tag, version string) (release, error) {
 	pub, err := base64.StdEncoding.DecodeString(releasePublicKey)
 	if err != nil {
-		return release{}, fmt.Errorf("built-in release public key: %w", err)
+		return release{}, fmt.Errorf(i18n.T("built-in release public key: %w"), err)
 	}
 
 	asset := "dns-home-linux-" + runtime.GOARCH
@@ -96,13 +97,13 @@ func fetchRelease(ctx context.Context, tag, version string) (release, error) {
 	for name := range files {
 		files[name], err = download(ctx, base+name, version)
 		if err != nil {
-			return release{}, fmt.Errorf("downloading %s: %w", name, err)
+			return release{}, fmt.Errorf(i18n.T("downloading %s: %w"), name, err)
 		}
 	}
 
 	err = verifyRelease(pub, files["checksums.txt"], files["checksums.txt.sig"], asset, files[asset])
 	if err != nil {
-		return release{}, fmt.Errorf("refusing to install %s: %w", tag, err)
+		return release{}, fmt.Errorf(i18n.T("refusing to install %s: %w"), tag, err)
 	}
 
 	return release{tag: tag, bin: files[asset]}, nil
@@ -116,24 +117,24 @@ func swapBinary(ctx context.Context, bin []byte, version string) error {
 
 	err := os.Link(service.BinPath, backup)
 	if err != nil {
-		return fmt.Errorf("backing up current binary: %w", err)
+		return fmt.Errorf(i18n.T("backing up current binary: %w"), err)
 	}
 
 	err = service.ReplaceFile(service.BinPath, bytes.NewReader(bin))
 	if err != nil {
-		return fmt.Errorf("installing new binary: %w", err)
+		return fmt.Errorf(i18n.T("installing new binary: %w"), err)
 	}
 
 	err = restartAndCheck(ctx)
 	if err != nil {
 		rollbackErr := os.Rename(backup, service.BinPath)
 		if rollbackErr != nil {
-			return fmt.Errorf("new version failed (%w) and rollback failed: %w", err, rollbackErr)
+			return fmt.Errorf(i18n.T("new version failed (%w) and rollback failed: %w"), err, rollbackErr)
 		}
 
 		_ = service.RunCmd(ctx, "systemctl", "restart", service.Name)
 
-		return fmt.Errorf("new version failed to start, rolled back to %s: %w", version, err)
+		return fmt.Errorf(i18n.T("new version failed to start, rolled back to %s: %w"), version, err)
 	}
 
 	_ = os.Remove(backup)
@@ -144,18 +145,18 @@ func swapBinary(ctx context.Context, bin []byte, version string) error {
 func restartAndCheck(ctx context.Context) error {
 	err := service.RunCmd(ctx, "systemctl", "restart", service.Name)
 	if err != nil {
-		return fmt.Errorf("restarting: %w", err)
+		return fmt.Errorf(i18n.T("restarting: %w"), err)
 	}
 
 	select {
 	case <-ctx.Done():
-		return fmt.Errorf("waiting for restart: %w", ctx.Err())
+		return fmt.Errorf(i18n.T("waiting for restart: %w"), ctx.Err())
 	case <-time.After(restartSettle):
 	}
 
 	err = service.RunCmd(ctx, "systemctl", "is-active", "--quiet", service.Name)
 	if err != nil {
-		return fmt.Errorf("checking service: %w", err)
+		return fmt.Errorf(i18n.T("checking service: %w"), err)
 	}
 
 	return nil
@@ -164,11 +165,11 @@ func restartAndCheck(ctx context.Context) error {
 // verifyRelease checks the ed25519 signature on checksums.txt, then the asset's sha256 in it.
 func verifyRelease(pub ed25519.PublicKey, sums, sig []byte, asset string, bin []byte) error {
 	if len(pub) != ed25519.PublicKeySize {
-		return errors.New("this build has no release signing key; reinstall with install.sh")
+		return errors.New(i18n.T("this build has no release signing key; reinstall with install.sh"))
 	}
 
 	if !ed25519.Verify(pub, sums, sig) {
-		return errors.New("checksums.txt signature is invalid")
+		return errors.New(i18n.T("checksums.txt signature is invalid"))
 	}
 
 	var want string
@@ -181,12 +182,12 @@ func verifyRelease(pub ed25519.PublicKey, sums, sig []byte, asset string, bin []
 	}
 
 	if want == "" {
-		return fmt.Errorf("%s is not listed in checksums.txt", asset)
+		return fmt.Errorf(i18n.T("%s is not listed in checksums.txt"), asset)
 	}
 
 	got := sha256.Sum256(bin)
 	if hex.EncodeToString(got[:]) != strings.ToLower(want) {
-		return fmt.Errorf("%s checksum mismatch", asset)
+		return fmt.Errorf(i18n.T("%s checksum mismatch"), asset)
 	}
 
 	return nil
@@ -196,7 +197,7 @@ func verifyRelease(pub ed25519.PublicKey, sums, sig []byte, asset string, bin []
 func LatestRelease(ctx context.Context, version string) (string, error) {
 	body, err := download(ctx, fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repo), version)
 	if err != nil {
-		return "", fmt.Errorf("asking GitHub for the latest release: %w", err)
+		return "", fmt.Errorf(i18n.T("asking GitHub for the latest release: %w"), err)
 	}
 
 	var rel struct {
@@ -205,7 +206,7 @@ func LatestRelease(ctx context.Context, version string) (string, error) {
 
 	err = json.Unmarshal(body, &rel)
 	if err != nil {
-		return "", fmt.Errorf("decoding release: %w", err)
+		return "", fmt.Errorf(i18n.T("decoding release: %w"), err)
 	}
 
 	return rel.TagName, nil
@@ -214,7 +215,7 @@ func LatestRelease(ctx context.Context, version string) (string, error) {
 func download(ctx context.Context, url, version string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, fmt.Errorf("building request: %w", err)
+		return nil, fmt.Errorf(i18n.T("building request: %w"), err)
 	}
 
 	req.Header.Set("User-Agent", "dns-home/"+version)
@@ -234,7 +235,7 @@ func download(ctx context.Context, url, version string) ([]byte, error) {
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxDownload))
 	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", url, err)
+		return nil, fmt.Errorf(i18n.T("reading %s: %w"), url, err)
 	}
 
 	return body, nil

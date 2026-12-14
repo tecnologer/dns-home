@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"net"
 	"time"
+
+	"github.com/tecnologer/dns-home/internal/i18n"
 )
 
 const (
@@ -35,7 +37,7 @@ const (
 func (disc *Discoverer) listenDHCP(ctx context.Context, addr string) {
 	conn, err := (&net.ListenConfig{}).ListenPacket(ctx, "udp4", addr)
 	if err != nil {
-		slog.Warn("discover: not reading DHCP hostnames; discovered devices are named over mDNS only", "error", err)
+		slog.Warn(i18n.T("discover: not reading DHCP hostnames; discovered devices are named over mDNS only"), "error", err)
 		return
 	}
 
@@ -57,7 +59,7 @@ func (disc *Discoverer) readDHCP(ctx context.Context, conn net.PacketConn) {
 		size, _, err := conn.ReadFrom(buf)
 		if err != nil {
 			if ctx.Err() == nil {
-				slog.Warn("discover: reading DHCP requests stopped", "error", err)
+				slog.Warn(i18n.T("discover: reading DHCP requests stopped"), "error", err)
 			}
 
 			return

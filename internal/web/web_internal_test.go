@@ -95,9 +95,10 @@ func TestWebSetupRejects(t *testing.T) {
 
 			web := startWeb(t)
 
-			resp, body := web.get("/")
+			resp, _ := web.get("/")
 			require.Equal(t, "/setup", resp.Request.URL.Path, "no admin yet: must land on setup")
 
+			_, body := web.post("/setup/language", url.Values{"language": {"en"}})
 			secret := setupSecret(t, body)
 
 			code := mustCode(t, secret, time.Now())

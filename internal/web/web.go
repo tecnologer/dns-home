@@ -24,6 +24,7 @@ import (
 	"github.com/tecnologer/dns-home/internal/auth"
 	"github.com/tecnologer/dns-home/internal/cert"
 	"github.com/tecnologer/dns-home/internal/discover"
+	"github.com/tecnologer/dns-home/internal/i18n"
 	"github.com/tecnologer/dns-home/internal/resolver"
 	"github.com/tecnologer/dns-home/internal/store"
 	"github.com/tecnologer/dns-home/internal/update"
@@ -50,18 +51,19 @@ const (
 )
 
 // errBadLogin is shown to the user as genericLoginError, whichever credential was wrong.
-var errBadLogin = errors.New("invalid password or authenticator code")
+const errBadLogin = i18n.MessageError("invalid password or authenticator code")
 
 type Web struct {
-	store   *store.Store
-	arp     *arp.NeighbourTable
-	hash    *auth.Hasher
-	sess    *auth.Sessions
-	lim     *auth.Limiter
-	tmpl    *template.Template
-	version string
-	iconDir string       // uploaded device icons
-	latest  atomic.Value // newest release tag seen, string
+	languageMu sync.RWMutex
+	store      *store.Store
+	arp        *arp.NeighbourTable
+	hash       *auth.Hasher
+	sess       *auth.Sessions
+	lim        *auth.Limiter
+	tmpl       *template.Template
+	version    string
+	iconDir    string       // uploaded device icons
+	latest     atomic.Value // newest release tag seen, string
 	// latestRelease asks GitHub for the newest release tag, as this version.
 	latestRelease func(ctx context.Context, version string) (string, error)
 	// tlsProxy is whether HTTPS services open without a port, through the TLS proxy.
@@ -102,7 +104,10 @@ func New(
 		hash:          &auth.Hasher{},
 		sess:          auth.NewSessions(),
 		lim:           auth.NewLimiter(),
-		tmpl:          template.Must(template.ParseFS(assets, "templates/*.html")),
+		tmpl: template.Must(template.New("pages").Funcs(template.FuncMap{
+			"tr":        i18n.T,
+			"translate": i18n.Translate,
+		}).ParseFS(assets, "templates/*.html")),
 	}
 }
 
@@ -110,6 +115,8 @@ func (web *Web) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /static/", http.FileServerFS(assets))
 
+	mux.HandleFunc("POST /setup/language", web.languagePost)
+	mux.HandleFunc("POST /settings/language", web.auth(web.languagePost))
 	mux.HandleFunc("GET /setup", web.setupGet)
 	mux.HandleFunc("POST /setup", web.setupPost)
 	mux.HandleFunc("GET /login", web.loginGet)
@@ -230,14 +237,24 @@ func (web *Web) signedIn(req *http.Request) bool {
 }
 
 func (web *Web) render(writer http.ResponseWriter, status int, name string, data map[string]any) {
+	web.languageMu.RLock()
+
+	data["Language"] = i18n.Language()
+	data["Languages"] = i18n.Languages()
+	data["Messages"] = browserMessages()
+
+	writer.Header().Set("Content-Language", i18n.Language())
+
 	data["Idle"] = int(auth.SessionIdleMax / time.Second) // app.js warns before the session times out
 
 	var buf bytes.Buffer
 
 	err := web.tmpl.ExecuteTemplate(&buf, name, data)
+	web.languageMu.RUnlock()
+
 	if err != nil {
-		slog.Error("web: render failed", "template", name, "error", err)
-		http.Error(writer, "internal error", http.StatusInternalServerError)
+		slog.Error(i18n.T("web: render failed"), "template", name, "error", err)
+		http.Error(writer, i18n.T("internal error"), http.StatusInternalServerError)
 
 		return
 	}
@@ -286,13 +303,13 @@ func (web *Web) loginPost(writer http.ResponseWriter, req *http.Request) {
 
 	sessionID, created := web.sess.CreateSince(time.Now(), epoch)
 	if !created {
-		slog.Warn("web: login raced a password change", "client", client)
+		slog.Warn(i18n.T("web: login raced a password change"), "client", client)
 		web.renderLogin(writer, req, loginErrorStatus(errBadLogin), loginErrorMessage(errBadLogin), req.PostFormValue("next"), req.PostFormValue("form"))
 
 		return
 	}
 
-	slog.Info("web: login", "client", client)
+	slog.Info(i18n.T("web: login"), "client", client)
 	web.startSession(writer, req, sessionID)
 
 	if web.store.Snapshot().SetupPending {
@@ -317,11 +334,11 @@ func (web *Web) verifyCredentials(client, password, code string) error {
 	}
 
 	if wait := web.lim.Attempt(limits, now); wait > 0 {
-		return fmt.Errorf("too many failed attempts, try again in %s", wait.Round(time.Second))
+		return fmt.Errorf(i18n.T("too many failed attempts, try again in %s"), wait.Round(time.Second))
 	}
 
 	fail := func() error {
-		slog.Warn("web: failed login", "client", client)
+		slog.Warn(i18n.T("web: failed login"), "client", client)
 		return errBadLogin // already counted by Attempt
 	}
 
@@ -346,7 +363,7 @@ func (web *Web) verifyCredentials(client, password, code string) error {
 	}
 
 	if err != nil {
-		return fmt.Errorf("saving login: %w", err)
+		return fmt.Errorf(i18n.T("saving login: %w"), err)
 	}
 
 	web.lim.Reset(client)
@@ -576,10 +593,10 @@ func probeServices(ctx context.Context, rows []deviceRow) {
 func (row deviceRow) Text(domain string) string {
 	var text strings.Builder
 
-	fmt.Fprintf(&text, "Name: %s (%s.%s)\n%s\n", row.Path, row.Path, domain, row.addrLine())
+	fmt.Fprintf(&text, i18n.T("Name: %s (%s.%s)\n%s\n"), row.Path, row.Path, domain, row.addrLine())
 
 	if len(row.Apps) > 0 {
-		text.WriteString("Services:\n")
+		text.WriteString(i18n.T("Services") + ":\n")
 	}
 
 	for _, app := range row.Apps {
@@ -588,7 +605,7 @@ func (row deviceRow) Text(domain string) string {
 			where = net.JoinHostPort(app.Host, app.Port)
 		}
 
-		fmt.Fprintf(&text, "   - %s >> %s:%s (%s)\n", app.Protocol.Label(), app.Name, app.Port, where)
+		fmt.Fprintf(&text, "   - %s >> %s:%s (%s)\n", i18n.T(app.Protocol.Label()), app.Name, app.Port, where)
 	}
 
 	return text.String()
@@ -605,7 +622,7 @@ func (row deviceRow) addrLine() string {
 	case !row.IsMAC:
 		return "IP: " + row.SavedTarget
 	case row.Resolved == "":
-		return "MAC: " + row.SavedTarget + " (offline)"
+		return "MAC: " + row.SavedTarget + i18n.T(" (offline)")
 	default:
 		return "MAC/IP: " + row.SavedTarget + " / " + row.Resolved
 	}
@@ -708,13 +725,13 @@ func servicesText(legacy string, rows []appRow) (string, error) {
 	for _, row := range rows {
 		switch {
 		case row.Name == "":
-			return "", fmt.Errorf("the service on port %s needs a name", row.Port)
+			return "", fmt.Errorf(i18n.T("the service on port %s needs a name"), row.Port)
 		case row.Port == "":
-			return "", fmt.Errorf("service %q needs a port", row.Name)
+			return "", fmt.Errorf(i18n.T("service %q needs a port"), row.Name)
 		case strings.ContainsAny(row.Name+row.Port, " \t:\r\n"):
-			return "", fmt.Errorf("service name %q must be letters, digits or hyphens", row.Name)
+			return "", fmt.Errorf(i18n.T("service name %q must be letters, digits or hyphens"), row.Name)
 		case strings.ContainsAny(string(row.Protocol), " \t:\r\n"):
-			return "", fmt.Errorf("service %q has an invalid protocol", row.Name)
+			return "", fmt.Errorf(i18n.T("service %q has an invalid protocol"), row.Name)
 		}
 
 		line := row.Name + " " + row.Port
@@ -735,9 +752,9 @@ func putDevice(state *store.State, dev store.Device, oldName string) error {
 
 	switch {
 	case oldName != "" && old < 0:
-		return fmt.Errorf("device %q no longer exists", oldName)
+		return fmt.Errorf(i18n.T("device %q no longer exists"), oldName)
 	case existing >= 0 && existing != old:
-		return fmt.Errorf("a device called %q already exists", dev.Name)
+		return fmt.Errorf(i18n.T("a device called %q already exists"), dev.Name)
 	}
 
 	err := checkServiceNames(state, dev, old)
@@ -767,13 +784,13 @@ func checkServiceNames(state *store.State, dev store.Device, skip int) error {
 
 		for _, svc := range dev.Services {
 			if dev.ServiceHost(svc) == other.Name {
-				return fmt.Errorf("service %q has the same name as the device %q", svc.Name, other.Name)
+				return fmt.Errorf(i18n.T("service %q has the same name as the device %q"), svc.Name, other.Name)
 			}
 		}
 
 		for _, svc := range other.Services {
 			if other.ServiceHost(svc) == dev.Name {
-				return fmt.Errorf("%q is already a service of %q", dev.Name, other.Name)
+				return fmt.Errorf(i18n.T("%q is already a service of %q"), dev.Name, other.Name)
 			}
 		}
 	}
@@ -871,7 +888,7 @@ func (web *Web) updatePost(writer http.ResponseWriter, req *http.Request) {
 
 	err := os.WriteFile(web.updateTrigger, nil, triggerPerm)
 	if err != nil {
-		web.renderSettings(writer, http.StatusInternalServerError, fmt.Sprintf("starting the update: %v", err), "", nil)
+		web.renderSettings(writer, http.StatusInternalServerError, fmt.Sprintf(i18n.T("starting the update: %v"), err), "", nil)
 		return
 	}
 
@@ -882,7 +899,7 @@ func (web *Web) updatePost(writer http.ResponseWriter, req *http.Request) {
 func (web *Web) checkUpdatePost(writer http.ResponseWriter, req *http.Request) {
 	tag, err := web.latestRelease(req.Context(), web.version)
 	if err != nil {
-		web.renderSettings(writer, http.StatusBadGateway, fmt.Sprintf("Couldn't check for updates: %v", err), "", nil)
+		web.renderSettings(writer, http.StatusBadGateway, fmt.Sprintf(i18n.T("Couldn't check for updates: %v"), err), "", nil)
 		return
 	}
 
@@ -939,7 +956,7 @@ func (web *Web) saveDNS(domain string, upstreams []string) error {
 		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("saving DNS settings: %w", err)
+		return fmt.Errorf(i18n.T("saving DNS settings: %w"), err)
 	}
 
 	return nil
@@ -971,7 +988,7 @@ func (web *Web) passwordPost(writer http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	slog.Info("web: password changed", "client", clientIP(req))
+	slog.Info(i18n.T("web: password changed"), "client", clientIP(req))
 	web.sess.Clear()
 	web.startSession(writer, req, web.sess.Create(time.Now()))
 	http.Redirect(writer, req, "/settings?saved=password", http.StatusSeeOther)

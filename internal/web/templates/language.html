@@ -1,0 +1,25 @@
+{{template "top" .}}
+<form method="post" action="/setup/language" class="card narrow">
+  <img class="logo" src="/static/logo.svg" alt="" width="48" height="48">
+  <h1>{{tr "Choose your language"}}</h1>
+  {{template "language" .}}
+  <button class="btn primary block">{{tr "Continue"}}</button>
+</form>
+{{template "bottom"}}
+
+{{define "language"}}
+<label><span class="language-label">{{tr "Language"}}</span>
+  <select name="language"{{if not .Nav}} autofocus{{end}}>
+    {{range $code, $name := .Languages}}
+    <option lang="{{$code}}" value="{{$code}}"{{if eq $code $.Language}} selected{{end}}
+      {{if not $.Nav}}
+      data-heading="{{translate $code "Choose your language"}}"
+      data-label="{{translate $code "Language"}}"
+      data-hint="{{translate $code "Applies to the interface, logs and errors for everyone on this server."}}"
+      data-continue="{{translate $code "Continue"}}"
+      {{end}}>{{$name}}</option>
+    {{end}}
+  </select>
+  <small>{{tr "Applies to the interface, logs and errors for everyone on this server."}}</small>
+</label>
+{{end}}

@@ -56,7 +56,7 @@ func TestWebSetupSpeedTest(t *testing.T) {
 			}},
 			wantAddrs: 8,
 			wantSpeed: presetsSpeed,
-			wantBody:  []string{"Custom wasn't tested: use at most 4 upstream servers, got 5"},
+			wantBody:  []string{"Custom wasn&#39;t tested: use at most 4 upstream servers, got 5"},
 		},
 		{
 			name:      "selection_unchanged",
@@ -190,7 +190,7 @@ func TestWebSetupSpeedShown(t *testing.T) {
 			name:  "partial",
 			speed: "quad9.43~,google.31",
 			at:    now,
-			want:  []string{"<code>43 ms</code>", "Some lookups didn't answer."},
+			want:  []string{"<code>43 ms</code>", "Some lookups didn&#39;t answer."},
 		},
 		{
 			name:  "older",

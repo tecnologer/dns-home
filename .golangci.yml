@@ -33,6 +33,10 @@ linters:
       block-size: 2
     perfsprint:
       errorf: false       # annoying - forces errors.New() when no format strings in fmt.Errorf call
+    wrapcheck:
+      # These are local sentinel errors, not errors from an external call.
+      extra-ignore-sigs:
+        - "type github.com/tecnologer/dns-home/internal/i18n.MessageError string"
     wsl_v5:
       allow-first-in-block: true
       allow-whole-block: false

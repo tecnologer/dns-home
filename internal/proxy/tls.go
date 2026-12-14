@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tecnologer/dns-home/internal/arp"
+	"github.com/tecnologer/dns-home/internal/i18n"
 	"github.com/tecnologer/dns-home/internal/store"
 )
 
@@ -44,7 +45,7 @@ func (prx *TLSProxy) ListenAndServe(ctx context.Context, addr string) error {
 
 	listener, err := config.Listen(ctx, "tcp", addr)
 	if err != nil {
-		return fmt.Errorf("listening: %w", err)
+		return fmt.Errorf(i18n.T("listening: %w"), err)
 	}
 
 	return prx.Serve(ctx, listener)
@@ -63,9 +64,9 @@ func (prx *TLSProxy) Serve(ctx context.Context, listener net.Listener) error {
 		case ctx.Err() != nil:
 			return nil
 		case errors.Is(err, net.ErrClosed):
-			return fmt.Errorf("accepting: %w", err)
+			return fmt.Errorf(i18n.T("accepting: %w"), err)
 		case err != nil: // e.g. out of file descriptors: wait instead of spinning
-			slog.Warn("tls proxy: accept failed", "error", err)
+			slog.Warn(i18n.T("tls proxy: accept failed"), "error", err)
 			time.Sleep(acceptBackoff)
 		default:
 			go prx.handle(ctx, conn)
@@ -88,7 +89,7 @@ func (prx *TLSProxy) handle(ctx context.Context, client net.Conn) {
 
 	backend, err := prx.dial(ctx, name)
 	if err != nil {
-		slog.Debug("tls proxy: not forwarding", "server_name", name, "error", err)
+		slog.Debug(i18n.T("tls proxy: not forwarding"), "server_name", name, "error", err)
 		return
 	}
 
@@ -106,19 +107,19 @@ func (prx *TLSProxy) handle(ctx context.Context, client net.Conn) {
 func (prx *TLSProxy) dial(ctx context.Context, name string) (net.Conn, error) {
 	dev, _ := prx.store.Snapshot().Lookup(name)
 	if !dev.TLS { // also when nothing has that name: Lookup's zero Device isn't TLS
-		return nil, errors.New("no HTTPS service has that name")
+		return nil, errors.New(i18n.T("no HTTPS service has that name"))
 	}
 
 	addr, found := dev.Addr(prx.arp.Lookup)
 	if !found {
-		return nil, errors.New("device is not on the network")
+		return nil, errors.New(i18n.T("device is not on the network"))
 	}
 
 	dialer := net.Dialer{Timeout: dialTimeout}
 
 	conn, err := dialer.DialContext(ctx, "tcp", netip.AddrPortFrom(addr, dev.Port).String())
 	if err != nil {
-		return nil, fmt.Errorf("connecting to %s: %w", dev.Name, err)
+		return nil, fmt.Errorf(i18n.T("connecting to %s: %w"), dev.Name, err)
 	}
 
 	return conn, nil
@@ -142,7 +143,7 @@ func readClientHello(ctx context.Context, conn net.Conn) (string, []byte, error)
 
 	err := server.HandshakeContext(ctx)
 	if !errors.Is(err, errHelloRead) {
-		return "", nil, fmt.Errorf("reading client hello: %w", err)
+		return "", nil, fmt.Errorf(i18n.T("reading client hello: %w"), err)
 	}
 
 	return name, read.Bytes(), nil

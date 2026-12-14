@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/tecnologer/dns-home/internal/i18n"
 	"github.com/tecnologer/dns-home/internal/resolver"
 )
 
@@ -59,13 +60,13 @@ func (row upstreamRow) Latency() string {
 func ago(age time.Duration) string {
 	switch {
 	case age < time.Minute:
-		return "less than a minute ago"
+		return i18n.T("less than a minute ago")
 	case age < time.Hour:
-		return fmt.Sprintf("%d min ago", int(age.Minutes()))
+		return fmt.Sprintf(i18n.T("%d min ago"), int(age.Minutes()))
 	case age <= hoursAsDays*time.Hour:
-		return fmt.Sprintf("%d h ago", int(age.Hours()))
+		return fmt.Sprintf(i18n.T("%d h ago"), int(age.Hours()))
 	default:
-		return fmt.Sprintf("%d days ago", int(age.Hours())/hoursPerDay)
+		return fmt.Sprintf(i18n.T("%d days ago"), int(age.Hours())/hoursPerDay)
 	}
 }
 

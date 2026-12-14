@@ -266,7 +266,7 @@ func TestWebSetupFirstAdminWins(t *testing.T) {
 	first := startWeb(t)
 	second := first.withSession("")
 
-	_, body := second.get("/setup")
+	_, body := second.post("/setup/language", url.Values{"language": {"en"}})
 	secret := setupSecret(t, body)
 
 	first.createAdmin()
@@ -593,7 +593,7 @@ func TestSetupMessage(t *testing.T) {
 func (web *webClient) createAdmin() (*http.Response, string) {
 	web.t.Helper()
 
-	_, body := web.get("/setup")
+	_, body := web.post("/setup/language", url.Values{"language": {"en"}})
 	secret := setupSecret(web.t, body)
 	web.secret, web.setupAt = secret, time.Now()
 

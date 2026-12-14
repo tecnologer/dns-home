@@ -1,16 +1,16 @@
 {{template "top" .}}
 <form method="post" action="/login" class="card narrow">
   <img class="logo" src="/static/logo.svg" alt="" width="48" height="48">
-  <h1>Sign in to dns-home</h1>
+  <h1>{{tr "Sign in to dns-home"}}</h1>
   {{with .Next}}<input type="hidden" name="next" value="{{.}}">{{end}}
   {{with .Form}}<input type="hidden" name="form" value="{{.}}">{{end}}
-  <label>Password
+  <label>{{tr "Password"}}
     <input type="password" name="password" autocomplete="current-password" required autofocus>
   </label>
-  <label>Authenticator code
+  <label>{{tr "Authenticator code"}}
     <input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required placeholder="123456">
-    <small>The 6-digit code from your authenticator app.</small>
+    <small>{{tr "The 6-digit code from your authenticator app."}}</small>
   </label>
-  <button class="btn primary block">Sign in</button>
+  <button class="btn primary block">{{tr "Sign in"}}</button>
 </form>
 {{template "bottom"}}

@@ -1,30 +1,31 @@
 {{template "top" .}}
 <form method="post" action="/setup" class="card narrow">
   <img class="logo" src="/static/logo.svg" alt="" width="48" height="48">
-  <h1>Set up dns-home</h1>
-  <p class="step-text">Step 1 of 4: Account</p>
-  <p class="hint">Create the admin account. You'll need an authenticator app on your phone (Aegis, Google Authenticator, 1Password…).</p>
-  {{if .Error}}<p class="hint">For your security, enter the password again.</p>{{end}}
+  <h1>{{tr "Set up dns-home"}}</h1>
+  <p class="step-text">{{tr "Step 1 of 4: Account"}}</p>
+  <p class="hint">{{tr "Create the admin account. You'll need an authenticator app on your phone (Aegis, Google Authenticator, 1Password…)."}}</p>
+  {{if .Error}}<p class="hint">{{tr "For your security, enter the password again."}}</p>{{end}}
 
-  <h2><span class="step">1</span>Choose a password</h2>
-  <label>Password
+  <h2><span class="step">1</span>{{tr "Choose a password"}}</h2>
+  <label>{{tr "Password"}}
     <input type="password" name="password" autocomplete="new-password" minlength="12" required{{if eq .Focus "password"}} autofocus{{if .Error}} aria-invalid="true"{{end}}{{end}}>
-    <small>At least 12 characters.</small>
+    <small>{{tr "At least 12 characters."}}</small>
   </label>
-  <label>Repeat password
+  <label>{{tr "Repeat password"}}
     <input type="password" name="confirm" autocomplete="new-password" minlength="12" required>
   </label>
 
-  <h2><span class="step">2</span>Scan with your authenticator</h2>
-  {{with .QR}}<img class="qr" src="{{.}}" width="220" height="220" alt="QR code for the authenticator app">{{end}}
-  <p class="hint">Can't scan? Enter this key in the app: <code class="secret">{{.Secret}}</code></p>
+  <h2><span class="step">2</span>{{tr "Scan with your authenticator"}}</h2>
+  {{with .QR}}<img class="qr" src="{{.}}" width="220" height="220" alt="{{tr "QR code for the authenticator app"}}">{{end}}
+  <p class="hint">{{tr "Can't scan? Enter this key in the app:"}} <code class="secret">{{.Secret}}</code></p>
   <input type="hidden" name="secret" value="{{.Secret}}">
 
-  <h2><span class="step">3</span>Confirm</h2>
-  <label>Code shown in the app
+  <h2><span class="step">3</span>{{tr "Confirm"}}</h2>
+  <label>{{tr "Code shown in the app"}}
     <input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required placeholder="123456"{{if eq .Focus "code"}} autofocus aria-invalid="true"{{end}}>
-    <small>The 6 digits the app shows for "dns-home". They change every 30 seconds.</small>
+    <small>{{tr "The 6 digits the app shows for \"dns-home\". They change every 30 seconds."}}</small>
   </label>
-  <button class="btn primary block">Create admin account</button>
+  <button class="btn primary block">{{tr "Create admin account"}}</button>
+  <a href="/setup?language">{{tr "Change language"}}</a>
 </form>
 {{template "bottom"}}

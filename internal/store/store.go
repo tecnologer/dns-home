@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/tecnologer/dns-home/internal/i18n"
 )
 
 const (
@@ -100,7 +102,7 @@ func parseProtocol(word string) (Protocol, error) {
 		return proto, nil
 	}
 
-	return "", fmt.Errorf("unknown protocol %q", word)
+	return "", fmt.Errorf(i18n.T("unknown protocol %q"), word)
 }
 
 // Device is a name that resolves to an IP, or to whatever IP a MAC address has right now.
@@ -143,7 +145,7 @@ func (svc *Service) UnmarshalJSON(data []byte) error {
 
 	err := json.Unmarshal(data, &raw)
 	if err != nil {
-		return fmt.Errorf("reading service: %w", err)
+		return fmt.Errorf(i18n.T("reading service: %w"), err)
 	}
 
 	*svc = Service(raw.plain)
@@ -217,6 +219,7 @@ type Admin struct {
 }
 
 type State struct {
+	Language  string   `json:"language,omitempty"`
 	Domain    string   `json:"domain"`
 	Upstreams []string `json:"upstreams"`
 	Devices   []Device `json:"devices"`
@@ -298,7 +301,7 @@ func Open(path string) (*Store, error) {
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
-		return nil, fmt.Errorf("reading state: %w", err)
+		return nil, fmt.Errorf(i18n.T("reading state: %w"), err)
 	default:
 		err := json.Unmarshal(data, &store.st)
 		if err != nil {
@@ -345,7 +348,7 @@ func (store *Store) Update(apply func(*State) error) error {
 
 	err = writeAtomic(store.path, next)
 	if err != nil {
-		return fmt.Errorf("saving state: %w", err)
+		return fmt.Errorf(i18n.T("saving state: %w"), err)
 	}
 
 	store.st = next
@@ -356,24 +359,24 @@ func (store *Store) Update(apply func(*State) error) error {
 func writeAtomic(path string, state State) error {
 	data, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
-		return fmt.Errorf("encoding: %w", err)
+		return fmt.Errorf(i18n.T("encoding: %w"), err)
 	}
 
 	file, err := os.CreateTemp(filepath.Dir(path), ".state-*") // created with mode 0600
 	if err != nil {
-		return fmt.Errorf("creating temp file: %w", err)
+		return fmt.Errorf(i18n.T("creating temp file: %w"), err)
 	}
 
 	defer func() { _ = os.Remove(file.Name()) }() // no-op after a successful rename
 
 	err = writeDurably(file, data)
 	if err != nil {
-		return fmt.Errorf("writing %s: %w", file.Name(), err)
+		return fmt.Errorf(i18n.T("writing %s: %w"), file.Name(), err)
 	}
 
 	err = os.Rename(file.Name(), path)
 	if err != nil {
-		return fmt.Errorf("replacing %s: %w", path, err)
+		return fmt.Errorf(i18n.T("replacing %s: %w"), path, err)
 	}
 
 	return nil
@@ -384,18 +387,18 @@ func writeDurably(file *os.File, data []byte) error {
 	_, err := file.Write(data)
 	if err != nil {
 		_ = file.Close()
-		return fmt.Errorf("writing: %w", err)
+		return fmt.Errorf(i18n.T("writing: %w"), err)
 	}
 
 	err = file.Sync()
 	if err != nil {
 		_ = file.Close()
-		return fmt.Errorf("syncing: %w", err)
+		return fmt.Errorf(i18n.T("syncing: %w"), err)
 	}
 
 	err = file.Close()
 	if err != nil {
-		return fmt.Errorf("closing: %w", err)
+		return fmt.Errorf(i18n.T("closing: %w"), err)
 	}
 
 	return nil
@@ -403,7 +406,7 @@ func writeDurably(file *os.File, data []byte) error {
 
 var labelRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
-var errName = errors.New("name must be letters, digits or hyphens, optionally in dot-separated parts like moonraker.k1c")
+const errName = i18n.MessageError("name must be letters, digits or hyphens, optionally in dot-separated parts like moonraker.k1c")
 
 // parseServices parses one "NAME PORT" (or "NAME:PORT") per line, skipping blank lines.
 // An optional third field is the protocol, HTTP when it's missing.
@@ -417,7 +420,7 @@ func parseServices(raw, devName string) ([]Service, error) {
 		case len(fields) == 0:
 			continue
 		case len(fields) != 2 && len(fields) != 3: // NAME PORT [PROTOCOL]
-			return nil, fmt.Errorf("service %q must be NAME PORT [PROTOCOL], like moonraker 7125", strings.TrimSpace(line))
+			return nil, fmt.Errorf(i18n.T("service %q must be NAME PORT [PROTOCOL], like moonraker 7125"), strings.TrimSpace(line))
 		}
 
 		svc, err := parseService(fields, devName)
@@ -426,7 +429,7 @@ func parseServices(raw, devName string) ([]Service, error) {
 		}
 
 		if slices.ContainsFunc(services, func(other Service) bool { return other.Name == svc.Name }) {
-			return nil, fmt.Errorf("service %q is listed twice", svc.Name)
+			return nil, fmt.Errorf(i18n.T("service %q is listed twice"), svc.Name)
 		}
 
 		services = append(services, svc)
@@ -439,20 +442,20 @@ func parseServices(raw, devName string) ([]Service, error) {
 func parseService(fields []string, devName string) (Service, error) {
 	svc := Service{Name: strings.ToLower(fields[0])}
 	if !labelRe.MatchString(svc.Name) || len(svc.Name)+1+len(devName) > maxNameLen {
-		return Service{}, fmt.Errorf("service name %q must be letters, digits or hyphens", fields[0])
+		return Service{}, fmt.Errorf(i18n.T("service name %q must be letters, digits or hyphens"), fields[0])
 	}
 
 	var err error
 
 	svc.Port, err = parsePort(fields[1])
 	if err != nil {
-		return Service{}, fmt.Errorf("service %s: %w", svc.Name, err)
+		return Service{}, fmt.Errorf(i18n.T("service %s: %w"), svc.Name, err)
 	}
 
 	if len(fields) == 3 {
 		svc.Protocol, err = parseProtocol(fields[2])
 		if err != nil {
-			return Service{}, fmt.Errorf("service %s: %w", svc.Name, err)
+			return Service{}, fmt.Errorf(i18n.T("service %s: %w"), svc.Name, err)
 		}
 	}
 
@@ -477,7 +480,7 @@ func validName(name string) error {
 func parsePort(raw string) (uint16, error) {
 	port, err := strconv.ParseUint(raw, 10, 16)
 	if err != nil || port == 0 {
-		return 0, errors.New("port must be a number from 1 to 65535")
+		return 0, errors.New(i18n.T("port must be a number from 1 to 65535"))
 	}
 
 	return uint16(port), nil
@@ -513,7 +516,7 @@ func SuggestName(raw string) string {
 func NormalizeMAC(raw string) (string, error) {
 	mac, err := net.ParseMAC(raw)
 	if err != nil || len(mac) != macLen {
-		return "", errors.New("MAC address must have 6 bytes, like aa:bb:cc:dd:ee:ff")
+		return "", errors.New(i18n.T("MAC address must have 6 bytes, like aa:bb:cc:dd:ee:ff"))
 	}
 
 	return mac.String(), nil
@@ -530,7 +533,7 @@ func parseTarget(target string) (string, string, error) {
 
 	addr, err := netip.ParseAddr(target)
 	if err != nil || addr.Zone() != "" {
-		return "", "", errors.New("target must be an IP address or a MAC address")
+		return "", "", errors.New(i18n.T("target must be an IP address or a MAC address"))
 	}
 
 	return addr.Unmap().String(), "", nil
@@ -539,12 +542,12 @@ func parseTarget(target string) (string, string, error) {
 func NormalizeDomain(raw string) (string, error) {
 	domain := strings.ToLower(strings.Trim(strings.TrimSpace(raw), "."))
 	if domain == "" {
-		return "", errors.New("domain is required")
+		return "", errors.New(i18n.T("domain is required"))
 	}
 
 	for label := range strings.SplitSeq(domain, ".") {
 		if !labelRe.MatchString(label) {
-			return "", fmt.Errorf("invalid domain label %q", label)
+			return "", fmt.Errorf(i18n.T("invalid domain label %q"), label)
 		}
 	}
 
@@ -595,18 +598,18 @@ func NormalizeUpstreams(raw string) ([]string, error) {
 
 		addr, err := netip.ParseAddr(strings.Trim(field, "[]"))
 		if err != nil {
-			return nil, fmt.Errorf("upstream %q must be an IP address with optional :port", field)
+			return nil, fmt.Errorf(i18n.T("upstream %q must be an IP address with optional :port"), field)
 		}
 
 		out = append(out, netip.AddrPortFrom(addr, dnsPort).String())
 	}
 
 	if len(out) == 0 {
-		return nil, errors.New("at least one upstream server is required")
+		return nil, errors.New(i18n.T("at least one upstream server is required"))
 	}
 
 	if len(out) > MaxUpstreams {
-		return nil, fmt.Errorf("use at most %d upstream servers, got %d", MaxUpstreams, len(out))
+		return nil, fmt.Errorf(i18n.T("use at most %d upstream servers, got %d"), MaxUpstreams, len(out))
 	}
 
 	return out, nil

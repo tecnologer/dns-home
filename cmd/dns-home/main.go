@@ -21,6 +21,7 @@ import (
 	"github.com/tecnologer/dns-home/internal/arp"
 	"github.com/tecnologer/dns-home/internal/cert"
 	"github.com/tecnologer/dns-home/internal/discover"
+	"github.com/tecnologer/dns-home/internal/i18n"
 	"github.com/tecnologer/dns-home/internal/proxy"
 	"github.com/tecnologer/dns-home/internal/resolver"
 	"github.com/tecnologer/dns-home/internal/service"
@@ -42,7 +43,7 @@ const (
 func main() {
 	err := run()
 	if err != nil {
-		slog.Error("dns-home failed", "error", err)
+		slog.Error(i18n.T("dns-home failed"), "error", err)
 		os.Exit(1)
 	}
 }
@@ -88,6 +89,7 @@ func run() error {
 				Name:  "update",
 				Usage: "download, verify and install the latest release (run with sudo)",
 				Flags: []cli.Flag{
+					stateDirFlag(),
 					&cli.BoolFlag{
 						Name:  "check",
 						Usage: "only report whether an update is available",
@@ -104,8 +106,14 @@ func run() error {
 
 // linuxOnly stops install, uninstall and update elsewhere: they drive systemd.
 func linuxOnly(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+	// Maintenance commands should still work if the state is absent or damaged.
+	states, err := store.Open(filepath.Join(cmd.String("state-dir"), "state.json"))
+	if err == nil {
+		i18n.Select(states.Snapshot().Language)
+	}
+
 	if runtime.GOOS != "linux" {
-		return ctx, fmt.Errorf("%s needs Linux with systemd; on %s run \"dns-home serve\" yourself (not tested)", cmd.Name, runtime.GOOS)
+		return ctx, fmt.Errorf(i18n.T("%s needs Linux with systemd; on %s run \"dns-home serve\" yourself (not tested)"), cmd.Name, runtime.GOOS)
 	}
 
 	return ctx, nil
@@ -156,7 +164,7 @@ func serve(ctx context.Context, cmd *cli.Command) error {
 
 	states, tlsCert, err := openState(dir)
 	if err != nil {
-		return fmt.Errorf("serve: %w", err)
+		return fmt.Errorf(i18n.T("serve: %w"), err)
 	}
 
 	neigh := arp.New("/proc/net/arp")
@@ -185,20 +193,22 @@ func serve(ctx context.Context, cmd *cli.Command) error {
 func openState(dir string) (*store.Store, tls.Certificate, error) {
 	err := os.MkdirAll(dir, stateDirPerm)
 	if err != nil {
-		return nil, tls.Certificate{}, fmt.Errorf("creating state dir: %w", err)
+		return nil, tls.Certificate{}, fmt.Errorf(i18n.T("creating state dir: %w"), err)
 	}
 
 	states, err := store.Open(filepath.Join(dir, "state.json"))
 	if err != nil {
-		return nil, tls.Certificate{}, fmt.Errorf("opening state: %w", err)
+		return nil, tls.Certificate{}, fmt.Errorf(i18n.T("opening state: %w"), err)
 	}
+
+	i18n.Select(states.Snapshot().Language)
 
 	tlsCert, fingerprint, err := cert.LoadOrCreate(dir)
 	if err != nil {
-		return nil, tls.Certificate{}, fmt.Errorf("tls certificate: %w", err)
+		return nil, tls.Certificate{}, fmt.Errorf(i18n.T("tls certificate: %w"), err)
 	}
 
-	slog.Info("dns-home starting", "version", version, "built", buildTime(), "tls_sha256", fingerprint)
+	slog.Info(i18n.T("dns-home starting"), "version", version, "built", buildTime(), "tls_sha256", fingerprint)
 
 	return states, tlsCert, nil
 }
@@ -249,7 +259,7 @@ func newServers(cmd *cli.Command, dnsHandler dns.Handler, handler http.Handler, 
 func (srvs *servers) serveProxy(lis service.Listener) {
 	err := srvs.proxy.ListenAndServe()
 	if !errors.Is(err, http.ErrServerClosed) {
-		slog.Warn("web app proxy is down, names with a port won't work", "error", lis.ListenError(err))
+		slog.Warn(i18n.T("web app proxy is down, names with a port won't work"), "error", lis.ListenError(err))
 	}
 }
 
@@ -258,7 +268,7 @@ func (srvs *servers) serveProxy(lis service.Listener) {
 func (srvs *servers) serveTLSProxy(ctx context.Context, lis service.Listener) {
 	err := srvs.tlsProxy.ListenAndServe(ctx, lis.Addr)
 	if err != nil {
-		slog.Warn("HTTPS app proxy is down, HTTPS names need their port", "error", lis.ListenError(err))
+		slog.Warn(i18n.T("HTTPS app proxy is down, HTTPS names need their port"), "error", lis.ListenError(err))
 	}
 }
 
@@ -288,7 +298,7 @@ func (srvs *servers) run(ctx context.Context, dnsAddr, httpsAddr string) error {
 		go srvs.serveTLSProxy(ctx, listenerFor(lis, "--tls-proxy-addr"))
 	}
 
-	slog.Info("listening", "dns", dnsAddr, "web_ui", "https://"+httpsAddr)
+	slog.Info(i18n.T("listening"), "dns", dnsAddr, "web_ui", "https://"+httpsAddr)
 
 	var err error
 
@@ -304,7 +314,7 @@ func (srvs *servers) run(ctx context.Context, dnsAddr, httpsAddr string) error {
 		return nil
 	}
 
-	return fmt.Errorf("serving: %w", err)
+	return fmt.Errorf(i18n.T("serving: %w"), err)
 }
 
 // shutdown stops every server, giving open connections up to shutdownTimeout to finish.

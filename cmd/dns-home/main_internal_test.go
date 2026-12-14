@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/tls"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -19,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tecnologer/dns-home/internal/arp"
 	"github.com/tecnologer/dns-home/internal/cert"
+	"github.com/tecnologer/dns-home/internal/i18n"
 	"github.com/tecnologer/dns-home/internal/proxy"
 	"github.com/tecnologer/dns-home/internal/store"
 	"github.com/urfave/cli/v3"
@@ -190,6 +193,33 @@ func TestServersRunKeepsGoingWhenTLSProxyPortIsBusy(t *testing.T) {
 	cancel()
 
 	require.NoError(t, <-done, "a busy TLS proxy port must not stop DNS")
+}
+
+//nolint:paralleltest // Captures the process logger and changes the server language.
+func TestOpenStateLanguage(t *testing.T) {
+	old := slog.Default()
+
+	t.Cleanup(func() {
+		slog.SetDefault(old)
+		i18n.Select("en")
+	})
+
+	var output bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&output, nil)))
+
+	dir := t.TempDir()
+	states, err := store.Open(filepath.Join(dir, "state.json"))
+	require.NoError(t, err)
+	require.NoError(t, states.Update(func(state *store.State) error {
+		state.Language = "es"
+		return nil
+	}))
+
+	_, _, err = openState(dir)
+	require.NoError(t, err)
+	require.Equal(t, "es", i18n.Language())
+	assert.Contains(t, output.String(), i18n.T("dns-home starting"))
+	assert.NotContains(t, output.String(), "dns-home starting")
 }
 
 func TestOpenState(t *testing.T) {

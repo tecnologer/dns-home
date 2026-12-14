@@ -2,13 +2,13 @@ package web
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/tecnologer/dns-home/internal/i18n"
 	"github.com/tecnologer/dns-home/internal/store"
 )
 
@@ -18,9 +18,9 @@ const (
 	useRecommends = "recommended"
 )
 
-var (
-	errCustomEmpty     = errors.New("enter at least one server address, or pick a provider")
-	errUnknownProvider = errors.New("pick a provider")
+const (
+	errCustomEmpty     = i18n.MessageError("enter at least one server address, or pick a provider")
+	errUnknownProvider = i18n.MessageError("pick a provider")
 )
 
 // dnsChoice is what the Custom steps carry between pages, in the query and in hidden fields,
@@ -290,7 +290,7 @@ func reviewLabel(choice dnsChoice, upstreams []string) string {
 		return preset.Name + ": " + hosts(upstreams)
 	}
 
-	return "Custom: " + hosts(upstreams)
+	return i18n.T("Custom: ") + hosts(upstreams)
 }
 
 // --- provider options ---
@@ -310,7 +310,7 @@ func providerOptions(choice dnsChoice) []providerOption {
 	for index, preset := range presets {
 		label := preset.Name + ": " + hosts(preset.Upstreams)
 		if index == 0 {
-			label += " (default)"
+			label += i18n.T(" (default)")
 		}
 
 		options = append(options, providerOption{

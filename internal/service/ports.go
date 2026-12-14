@@ -7,6 +7,7 @@ import (
 	"net"
 	"syscall"
 
+	"github.com/tecnologer/dns-home/internal/i18n"
 	"github.com/urfave/cli/v3"
 )
 
@@ -61,20 +62,20 @@ func (lis Listener) ListenError(err error) error {
 
 	switch {
 	case errors.Is(err, syscall.EADDRINUSE):
-		hint := "give dns-home another one with " + lis.Flag
+		hint := i18n.T("give dns-home another one with ") + lis.Flag
 		if lis.Optional {
-			hint += ", or turn it off with " + lis.Flag + "="
+			hint += i18n.T(", or turn it off with ") + lis.Flag + "="
 		}
 
-		return fmt.Errorf("%s: %s port %s (%s) is already used by another program. "+
-			"See which with: sudo ss -lnp%c 'sport = :%s'. Stop that program, or %s: %w",
-			lis.Name, proto, port, lis.Flag, proto[0], port, hint, err)
+		return fmt.Errorf(i18n.T("%s: %s port %s (%s) is already used by another program. "+
+			"See which with: sudo ss -lnp%c 'sport = :%s'. Stop that program, or %s: %w"),
+			i18n.T(lis.Name), proto, port, lis.Flag, proto[0], port, hint, err)
 	case errors.Is(err, syscall.EACCES):
-		return fmt.Errorf("%s: %s port %s (%s) is below %d and needs root. "+
-			"Run with sudo, install the service with 'sudo dns-home install', or choose a port above %d with %s: %w",
-			lis.Name, proto, port, lis.Flag, privilegedPort, privilegedPort, lis.Flag, err)
+		return fmt.Errorf(i18n.T("%s: %s port %s (%s) is below %d and needs root. "+
+			"Run with sudo, install the service with 'sudo dns-home install', or choose a port above %d with %s: %w"),
+			i18n.T(lis.Name), proto, port, lis.Flag, privilegedPort, privilegedPort, lis.Flag, err)
 	default:
-		return fmt.Errorf("%s on %s (%s): %w", lis.Name, lis.Addr, lis.Flag, err)
+		return fmt.Errorf(i18n.T("%s on %s (%s): %w"), i18n.T(lis.Name), lis.Addr, lis.Flag, err)
 	}
 }
 
