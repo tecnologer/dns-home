@@ -144,11 +144,11 @@ textarea { resize: vertical; }
 .device .panel { margin: 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; }
 
 /* Discovered devices: online but not registered. */
-.nearby-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.nearby-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .nearby-head h2 { margin: 0; }
 .nearby > .hint { margin: 6px 0 12px; }
-.scanning { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: .87rem; }
-.scanning .i { animation: spin 1s linear infinite; }
+.scan-status { margin: 0 0 8px; color: var(--muted); font-size: .87rem; }
+.scan-status:empty { margin: 0; }
 .nearby-list[aria-busy="true"] { opacity: .6; }
 .nearby .empty { padding: 20px 16px; }
 .found { list-style: none; margin: 0; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
