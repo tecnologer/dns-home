@@ -5,3 +5,5 @@ tmp/
 target/
 /dns-home
 dist/
+AGENTS.md
+CLAUDE.md
