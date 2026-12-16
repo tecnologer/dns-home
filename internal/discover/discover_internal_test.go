@@ -159,6 +159,83 @@ func TestPending(t *testing.T) {
 	assert.Equal(t, []Host{hosts[2]}, ignored)
 }
 
+func TestForget(t *testing.T) {
+	t.Parallel()
+
+	disc := newTestDiscoverer(t, nil)
+	now := time.Now()
+	neighbours := map[string]netip.Addr{pixelMAC: netip.MustParseAddr("192.168.0.152")}
+	disc.merge(now, neighbours, netip.Prefix{})
+	disc.setDHCPName(pixelMAC, "Pixel", now)
+	disc.setMDNSName(disc.Hosts()[0], "Phone", now)
+	disc.merge(now, nil, netip.Prefix{})
+	disc.Forget(pixelMAC)
+	disc.Forget(pixelMAC)
+	assert.Empty(t, disc.RecentHosts())
+
+	disc.merge(now, neighbours, netip.Prefix{})
+	require.Len(t, disc.Hosts(), 1)
+	assert.Empty(t, disc.Hosts()[0].Name)
+}
+
+func TestMergeDHCPBeforeDiscovery(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		age  time.Duration
+		want string
+	}{
+		{name: "at_limit", age: forgetAfter, want: "Pixel"},
+		{name: "expired", age: forgetAfter + time.Second},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			disc := newTestDiscoverer(t, nil)
+			now := time.Now()
+			disc.setDHCPName(pixelMAC, "Pixel", now.Add(-test.age))
+			disc.merge(now, map[string]netip.Addr{pixelMAC: netip.MustParseAddr("192.168.0.152")}, netip.Prefix{})
+			require.Len(t, disc.Hosts(), 1)
+			assert.Equal(t, test.want, disc.Hosts()[0].Name)
+		})
+	}
+}
+
+func TestScanDisconnectDuringLookup(t *testing.T) {
+	t.Parallel()
+
+	neighbours := map[string]netip.Addr{pixelMAC: netip.MustParseAddr("192.168.0.152")}
+	disc := newTestDiscoverer(t, neighbours)
+	disc.lookupName = func(ctx context.Context, _ netip.Addr) string {
+		delete(neighbours, pixelMAC)
+		disc.Refresh(ctx)
+
+		return "late"
+	}
+
+	disc.Scan(t.Context())
+	require.Len(t, disc.RecentHosts(), 1)
+	assert.Empty(t, disc.RecentHosts()[0].Name)
+}
+
+func TestRefreshExpiredName(t *testing.T) {
+	t.Parallel()
+
+	neighbours := map[string]netip.Addr{pixelMAC: netip.MustParseAddr("192.168.0.152")}
+	disc := newTestDiscoverer(t, neighbours)
+	seen := time.Now().Add(-forgetAfter - time.Minute)
+	disc.merge(seen, neighbours, netip.Prefix{})
+	disc.setDHCPName(pixelMAC, "old", seen)
+	disc.merge(seen.Add(time.Second), nil, netip.Prefix{})
+
+	disc.Refresh(t.Context())
+	require.Len(t, disc.Hosts(), 1)
+	assert.Empty(t, disc.Hosts()[0].Name)
+}
+
 func TestRefresh(t *testing.T) {
 	t.Parallel()
 
@@ -176,10 +253,66 @@ func TestRefresh(t *testing.T) {
 
 	delete(neighbours, vendorMAC)
 	disc.Refresh(t.Context())
-	assert.Len(t, disc.Hosts(), 2, "a device that just left stays for a while")
+	require.Len(t, disc.Hosts(), 1)
+	assert.Equal(t, pixelMAC, disc.Hosts()[0].MAC)
 
-	disc.prune(time.Now().Add(forgetAfter + time.Minute))
-	assert.Empty(t, disc.Hosts(), "nothing was seen for a day")
+	disc.merge(time.Now().Add(forgetAfter+time.Minute), nil, netip.Prefix{})
+	assert.Empty(t, disc.RecentHosts(), "nothing was seen for a day")
+}
+
+func TestScanReconnect(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		dhcp bool
+		addr string
+	}{
+		{name: "mdns_same_ip", addr: "192.168.0.152"},
+		{name: "mdns_new_ip", addr: "192.168.0.153"},
+		{name: "dhcp_new_ip", dhcp: true, addr: "192.168.0.153"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			neighbours := map[string]netip.Addr{pixelMAC: netip.MustParseAddr("192.168.0.152")}
+			disc := newTestDiscoverer(t, neighbours)
+
+			if test.dhcp {
+				disc.setDHCPName(pixelMAC, "Pixel", time.Now())
+			}
+
+			disc.lookupName = func(context.Context, netip.Addr) string {
+				if test.dhcp {
+					return ""
+				}
+
+				return "Pixel"
+			}
+			disc.Scan(t.Context())
+			delete(neighbours, pixelMAC)
+			disc.Scan(t.Context())
+			assert.Empty(t, disc.Hosts())
+
+			disc.lookupName = func(context.Context, netip.Addr) string { return "" }
+			neighbours[pixelMAC] = netip.MustParseAddr(test.addr)
+
+			disc.Scan(t.Context())
+			require.Len(t, disc.Hosts(), 1)
+			assert.Equal(t, "Pixel", disc.Hosts()[0].Name)
+
+			delete(neighbours, pixelMAC)
+			disc.Refresh(t.Context())
+			disc.merge(time.Now().Add(forgetAfter+time.Minute), nil, netip.Prefix{})
+
+			neighbours[pixelMAC] = netip.MustParseAddr(test.addr)
+
+			disc.Scan(t.Context())
+			require.Len(t, disc.Hosts(), 1)
+			assert.Empty(t, disc.Hosts()[0].Name)
+		})
+	}
 }
 
 func TestMergeKeepsOnlyTheLAN(t *testing.T) {
@@ -289,7 +422,7 @@ func TestNewAddressAsksAgain(t *testing.T) {
 	neighbours[pixelMAC] = netip.MustParseAddr("192.168.0.153")
 
 	disc.Refresh(t.Context())
-	assert.Empty(t, disc.Hosts()[0].Name, "the old address's name is dropped")
+	assert.Equal(t, "at-192.168.0.152", disc.Hosts()[0].Name)
 
 	disc.nameMissing(t.Context(), time.Now())
 	assert.Equal(t, "at-192.168.0.153", disc.Hosts()[0].Name)
@@ -309,7 +442,7 @@ func TestNameForAMovedDeviceIsDropped(t *testing.T) {
 	assert.Empty(t, disc.Hosts()[0].Name)
 }
 
-func TestPruneBoundaries(t *testing.T) {
+func TestMergeExpiry(t *testing.T) {
 	t.Parallel()
 
 	seen := time.Now()
@@ -317,14 +450,14 @@ func TestPruneBoundaries(t *testing.T) {
 	disc.merge(seen, map[string]netip.Addr{pixelMAC: netip.MustParseAddr("192.168.0.152")}, netip.Prefix{})
 	disc.setDHCPName(pixelMAC, "Pixel-8-Pro", seen)
 
-	disc.prune(seen.Add(forgetAfter))
-	require.Len(t, disc.Hosts(), 1, "kept for exactly a day")
-	assert.Equal(t, "Pixel-8-Pro", disc.Hosts()[0].Name)
+	disc.merge(seen.Add(forgetAfter), nil, netip.Prefix{})
+	require.Len(t, disc.RecentHosts(), 1, "kept for exactly a day")
+	assert.Equal(t, "Pixel-8-Pro", disc.RecentHosts()[0].Name)
 
 	disc.merge(seen.Add(forgetAfter), map[string]netip.Addr{pixelMAC: netip.MustParseAddr("192.168.0.152")}, netip.Prefix{})
-	disc.prune(seen.Add(forgetAfter + time.Second))
-	require.Len(t, disc.Hosts(), 1, "still online")
-	assert.Empty(t, disc.Hosts()[0].Name, "the DHCP name it sent a day ago is forgotten")
+	disc.merge(seen.Add(forgetAfter+time.Second), nil, netip.Prefix{})
+	require.Len(t, disc.RecentHosts(), 1, "still remembered")
+	assert.Equal(t, "Pixel-8-Pro", disc.RecentHosts()[0].Name)
 }
 
 func TestAsksAgainOnlyAfterAnHour(t *testing.T) {

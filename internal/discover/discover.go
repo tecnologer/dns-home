@@ -29,17 +29,19 @@ const (
 // Host is a device seen on the LAN. Name is what it announced (raw, maybe empty); Random is
 // whether its MAC is locally administered, as phones' private Wi-Fi addresses are.
 type Host struct {
-	MAC    string
-	Addr   netip.Addr
-	Name   string
-	Random bool
+	MAC          string
+	Addr         netip.Addr
+	Name         string
+	Random       bool
+	Disconnected bool
 }
 
 type tracked struct {
-	addr     netip.Addr
-	lastSeen time.Time
-	askedAt  time.Time // when mDNS was last asked for this addr; zero means not yet
-	mdnsName string
+	disconnected bool
+	addr         netip.Addr
+	lastSeen     time.Time
+	askedAt      time.Time // when mDNS was last asked for this addr; zero means not yet
+	mdnsName     string
 }
 
 type dhcpName struct {
@@ -95,8 +97,13 @@ func (disc *Discoverer) Run(ctx context.Context) {
 	}
 }
 
-// Hosts returns the devices seen recently, sorted by address.
+// Hosts returns the devices in the latest LAN neighbour table, sorted by address.
 func (disc *Discoverer) Hosts() []Host {
+	return slices.DeleteFunc(disc.RecentHosts(), func(host Host) bool { return host.Disconnected })
+}
+
+// RecentHosts includes disconnected devices with their last known address and name.
+func (disc *Discoverer) RecentHosts() []Host {
 	disc.mu.RLock()
 	defer disc.mu.RUnlock()
 
@@ -107,12 +114,26 @@ func (disc *Discoverer) Hosts() []Host {
 			name = disc.dhcp[mac].name
 		}
 
-		hosts = append(hosts, Host{MAC: mac, Addr: host.addr, Name: name, Random: isRandom(mac)})
+		hosts = append(hosts, Host{
+			MAC: mac, Addr: host.addr, Name: name, Random: isRandom(mac), Disconnected: host.disconnected,
+		})
 	}
 
 	slices.SortFunc(hosts, func(left, right Host) int { return left.Addr.Compare(right.Addr) })
 
 	return hosts
+}
+
+// Forget removes a disconnected device and its cached names. A stale request
+// must not remove a device that has already reconnected.
+func (disc *Discoverer) Forget(mac string) {
+	disc.mu.Lock()
+	defer disc.mu.Unlock()
+
+	if host := disc.hosts[mac]; host != nil && host.disconnected {
+		delete(disc.hosts, mac)
+		delete(disc.dhcp, mac)
+	}
 }
 
 // Pending splits hosts into the ones to offer (not registered, not ignored) and the ignored
@@ -150,7 +171,10 @@ func (disc *Discoverer) Refresh(ctx context.Context) {
 	now := time.Now()
 
 	disc.merge(now, disc.neighbours(), lanPrefix(disc.lanIP(ctx), interfacePrefixes()))
-	disc.prune(now)
+}
+
+func onLAN(addr netip.Addr, lan netip.Prefix) bool {
+	return addr.IsValid() && (!lan.IsValid() || lan.Contains(addr))
 }
 
 // merge records the neighbours on lan (all of them when lan is invalid) as seen at now.
@@ -158,25 +182,37 @@ func (disc *Discoverer) merge(now time.Time, neighbours map[string]netip.Addr, l
 	disc.mu.Lock()
 	defer disc.mu.Unlock()
 
+	disc.pruneLocked(now)
+
+	// Keep the last address for display while a device is disconnected.
+	for mac, host := range disc.hosts {
+		if !onLAN(neighbours[mac], lan) {
+			host.disconnected = true
+		}
+	}
+
 	for mac, addr := range neighbours {
-		if lan.IsValid() && !lan.Contains(addr) {
+		if !onLAN(addr, lan) {
 			continue
 		}
 
-		host, found := disc.hosts[mac]
-		if !found || host.addr != addr { // new, or a new address that may answer differently
-			host = &tracked{addr: addr}
+		host := disc.hosts[mac]
+		if host == nil {
+			host = &tracked{}
 			disc.hosts[mac] = host
+		}
+
+		if host.disconnected || host.addr != addr {
+			host.disconnected = false
+			host.addr = addr
+			host.askedAt = time.Time{}
 		}
 
 		host.lastSeen = now
 	}
 }
 
-func (disc *Discoverer) prune(now time.Time) {
-	disc.mu.Lock()
-	defer disc.mu.Unlock()
-
+func (disc *Discoverer) pruneLocked(now time.Time) {
 	for mac, host := range disc.hosts {
 		if now.Sub(host.lastSeen) > forgetAfter {
 			delete(disc.hosts, mac)
@@ -184,7 +220,7 @@ func (disc *Discoverer) prune(now time.Time) {
 	}
 
 	for mac, seen := range disc.dhcp {
-		if now.Sub(seen.seen) > forgetAfter {
+		if _, known := disc.hosts[mac]; !known && now.Sub(seen.seen) > forgetAfter {
 			delete(disc.dhcp, mac)
 		}
 	}
@@ -193,20 +229,7 @@ func (disc *Discoverer) prune(now time.Time) {
 // nameMissing asks, over mDNS, each offered device that has no name yet, at most maxLookups
 // at a time.
 func (disc *Discoverer) nameMissing(ctx context.Context, now time.Time) {
-	shown, _ := Pending(disc.Hosts(), disc.states.Snapshot())
-
-	disc.mu.RLock()
-
-	var targets []Host
-
-	for _, host := range shown {
-		tracked := disc.hosts[host.MAC]
-		if tracked.mdnsName == "" && (tracked.askedAt.IsZero() || now.Sub(tracked.askedAt) > renameAfter) {
-			targets = append(targets, host)
-		}
-	}
-
-	disc.mu.RUnlock()
+	targets := disc.lookupTargets(disc.states.Snapshot(), now)
 
 	slots := make(chan struct{}, maxLookups)
 
@@ -224,18 +247,41 @@ func (disc *Discoverer) nameMissing(ctx context.Context, now time.Time) {
 	wait.Wait()
 }
 
+// lookupTargets selects addresses and checks retry times in one snapshot.
+func (disc *Discoverer) lookupTargets(state store.State, now time.Time) []Host {
+	disc.mu.RLock()
+	defer disc.mu.RUnlock()
+
+	var candidates []Host
+
+	for mac, host := range disc.hosts {
+		if host.disconnected {
+			continue
+		}
+
+		if host.askedAt.IsZero() || (host.mdnsName == "" && now.Sub(host.askedAt) > renameAfter) {
+			candidates = append(candidates, Host{MAC: mac, Addr: host.addr})
+		}
+	}
+
+	shown, _ := Pending(candidates, state)
+
+	return shown
+}
+
 func (disc *Discoverer) setMDNSName(host Host, name string, now time.Time) {
 	disc.mu.Lock()
 	defer disc.mu.Unlock()
 
 	tracked, found := disc.hosts[host.MAC]
-	if !found || tracked.addr != host.Addr { // moved while we asked
+	if !found || tracked.disconnected || tracked.addr != host.Addr { // moved while we asked
 		return
 	}
 
-	tracked.askedAt, tracked.mdnsName = now, name
+	tracked.askedAt = now
 
 	if name != "" {
+		tracked.mdnsName = name
 		slog.Debug(i18n.T("discover: mDNS name"), "mac", host.MAC, "name", name)
 	}
 }
