@@ -6,24 +6,24 @@
   </div>
 </div>
 
-{{if .Discovery}}
-<section class="panel nearby" aria-labelledby="nearby-title">
-  <div class="nearby-head">
-    <h2 id="nearby-title">{{tr "On your network now"}}</h2>
-    <button type="button" class="btn ghost refresh" hidden><svg class="i" aria-hidden="true"><use href="/static/icons.svg#ui-refresh"/></svg>{{tr "Refresh"}}</button>
-  </div>
-  <p class="hint">{{tr "Pick a device to fill in the form. Nothing resolves until you add it."}}</p>
-  <p class="scan-status" role="status"></p>
-  <div class="nearby-list">{{template "discovered" .}}</div>
-</section>
-{{end}}
-
 <form id="details" method="post" action="/devices" enctype="multipart/form-data" class="panel">
   <h2>{{tr "Device details"}}</h2>
   {{template "device-form" .New}}
   {{if .Private}}<p class="hint">{{tr "This device uses a private Wi-Fi address, which may change. Set it to keep the same private address on this network, or its name may stop resolving."}}</p>{{end}}
   <div class="form-actions"><a class="btn ghost cancel" href="/">{{tr "Cancel"}}</a><button class="btn primary">{{tr "Add device"}}</button></div>
 </form>
+
+{{if .Discovery}}
+<section class="panel nearby" aria-labelledby="nearby-title">
+  <div class="nearby-head">
+    <h2 id="nearby-title">{{tr "On your network now"}}</h2>
+    <button type="button" class="btn ghost refresh" aria-label="{{tr "Refresh"}}" hidden><svg class="i" aria-hidden="true"><use href="/static/icons.svg#ui-refresh"/></svg></button>
+  </div>
+  <p class="hint">{{tr "Pick a device to fill in the form. Nothing resolves until you add it."}}</p>
+  <p class="scan-status" role="status"></p>
+  <div class="nearby-list">{{template "discovered" .}}</div>
+</section>
+{{end}}
 {{template "bottom"}}
 
 {{define "discovered"}}
@@ -40,7 +40,7 @@
     <li>
       <span class="who"><strong>{{or .Name (tr "Unnamed")}}</strong></span>
       <span class="net"><code>{{.Addr}}</code><code class="mac">{{.MAC}}</code></span>
-      <span class="actions"><button form="unignore-{{.MAC}}" class="btn ghost">{{tr "Unhide"}}</button></span>
+      <span class="actions"><button form="unignore-{{.MAC}}" class="btn ghost" aria-label="{{tr "Unhide"}}"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#ui-eye"/></svg></button></span>
       <form id="unignore-{{.MAC}}" method="post" action="/discovered/{{.MAC}}/unignore" hidden></form>
     </li>
     {{end}}
@@ -62,8 +62,8 @@
   <li>
     <span class="who"><span class="title"><strong>{{or .Name (tr "Unnamed")}}</strong>{{if .Random}}<span class="pill" title="{{tr "A private Wi-Fi address, which the device may change"}}">{{tr "Private address"}}</span>{{end}}</span></span>
     <span class="net"><code>{{.Addr}}</code><code class="mac">{{.MAC}}</code></span>
-    <span class="actions"><a class="btn ghost" href="/add?discovered={{.MAC}}#details">{{tr "Use"}}</a>
-      <button form="action-{{.MAC}}" class="btn ghost">{{if .Disconnected}}{{tr "Forget"}}{{else}}{{tr "Ignore"}}{{end}}</button>
+    <span class="actions"><a class="btn ghost" href="/add?discovered={{.MAC}}#device-name" aria-label="{{tr "Use"}}"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#ui-plus"/></svg></a>
+      <button form="action-{{.MAC}}" class="btn ghost" aria-label="{{if .Disconnected}}{{tr "Forget"}}{{else}}{{tr "Ignore"}}{{end}}"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#ui-{{if .Disconnected}}trash{{else}}eye-off{{end}}"/></svg></button>
     </span>
     <form id="action-{{.MAC}}" method="post" action="/discovered/{{.MAC}}/{{if .Disconnected}}forget{{else}}ignore{{end}}" hidden></form>
   </li>

@@ -647,12 +647,15 @@ func TestWebSettingsManualUpdate(t *testing.T) {
 
 	_, body := web.get("/settings")
 	require.Contains(t, body, "Check for updates")
+	require.Contains(t, body, "/settings/password")
+	assert.Greater(t, strings.Index(body, "Check for updates"), strings.Index(body, "/settings/password"))
 
 	installed = true
 	resp, body := web.post("/settings/check-update", nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	require.Contains(t, body, "Update to v0.0.9")
-	assert.Less(t, strings.Index(body, "Update to v0.0.9"), strings.Index(body, "/settings/language"))
+	require.Contains(t, body, "/settings/password")
+	assert.Greater(t, strings.Index(body, "Update to v0.0.9"), strings.Index(body, "/settings/password"))
 	assert.NoFileExists(t, trigger)
 
 	resp, body = web.post("/settings/update", nil)

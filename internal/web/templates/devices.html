@@ -4,11 +4,12 @@
     <h1>{{tr "Devices"}}</h1>
     <p class="sub">{{len .Devices}} {{if eq (len .Devices) 1}}{{tr "device"}}{{else}}{{tr "devices"}}{{end}} {{tr "· reachable as"}} <code>{{tr "NAME."}}{{.Domain}}</code> {{tr "or just"}} <code>{{tr "NAME"}}</code></p>
   </div>
-  <a class="btn primary add" href="/add"><svg class="i"><use href="/static/icons.svg#ui-plus"/></svg>{{tr "Add device"}}{{with .Discovered}}<span class="count" title="{{len .}} {{tr "new on your network"}}">{{len .}}<span class="sr"> {{tr "new on your network"}}</span></span>{{end}}</a>
+  <a class="btn primary add" href="/add"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#ui-plus"/></svg>{{tr "Add device"}}{{with .Discovered}}<span class="count" title="{{len .}} {{tr "new on your network"}}">{{len .}}<span class="sr"> {{tr "new on your network"}}</span></span>{{end}}</a>
 </div>
 
 {{if .Devices}}
-<label class="search" hidden><svg class="i"><use href="/static/icons.svg#ui-search"/></svg><span class="sr">{{tr "Filter devices"}}</span><input id="filter" type="search" placeholder="{{tr "Filter by name, IP or MAC"}}" autocomplete="off"></label>
+<div class="inventory">
+<label class="search" hidden><svg class="i" aria-hidden="true"><use href="/static/icons.svg#ui-search"/></svg><span class="sr">{{tr "Filter devices"}}</span><input id="filter" type="search" placeholder="{{tr "Filter by name, IP or MAC"}}" autocomplete="off"></label>
 <ul class="devices">
   {{range .Devices}}
   <li class="device" data-search="{{.Path}} {{.SavedTarget}} {{.Resolved}}{{range .Apps}} {{.Host}}{{end}}">
@@ -20,13 +21,13 @@
           <span class="fqdn">{{.Path}}.{{$.Domain}}{{with .Apps}} · {{len .}} {{if eq (len .) 1}}{{tr "service"}}{{else}}{{tr "services"}}{{end}}{{end}}</span>
         </span>
         <span class="net">{{if .IsMAC}}{{with .Resolved}}<code>{{.}}</code>{{end}}<code class="mac">{{.SavedTarget}}</code>{{else}}<code>{{.SavedTarget}}</code><span class="mode">{{tr "Fixed IP"}}</span>{{end}}</span>
-        <span class="actions"><button type="button" class="btn ghost copy" data-copy="{{.Text $.Domain}}" title="{{tr "Copy as text"}}" hidden><svg class="i"><use href="/static/icons.svg#ui-copy"/></svg><span class="sr">{{tr "Copy"}} {{.Path}} {{tr "as text"}}</span></button><button form="refresh-{{.Path}}" class="btn ghost refresh" title="{{tr "Check the network and services again"}}"><svg class="i"><use href="/static/icons.svg#ui-refresh"/></svg><span class="sr">{{tr "Check"}} {{.Path}} {{tr "again"}}</span></button><span class="toggle"><span class="sr">{{tr "Edit"}}</span><svg class="i chevron"><use href="/static/icons.svg#ui-chevron"/></svg></span></span>
+        <span class="actions"><button type="button" class="btn ghost copy" data-copy="{{.Text $.Domain}}" title="{{tr "Copy as text"}}" hidden><svg class="i" aria-hidden="true"><use href="/static/icons.svg#ui-copy"/></svg><span class="sr">{{tr "Copy"}} {{.Path}} {{tr "as text"}}</span></button><button form="refresh-{{.Path}}" class="btn ghost refresh" title="{{tr "Check the network and services again"}}"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#ui-refresh"/></svg><span class="sr">{{tr "Check"}} {{.Path}} {{tr "again"}}</span></button><span class="toggle"><span class="sr">{{tr "Edit"}}</span><svg class="i chevron"><use href="/static/icons.svg#ui-chevron"/></svg></span></span>
       </summary>
       <form method="post" action="/devices/{{.Path}}" enctype="multipart/form-data" class="panel">
         {{template "device-form" .}}
         <div class="form-actions">
           <details class="confirm">
-            <summary class="btn ghost danger"><svg class="i"><use href="/static/icons.svg#ui-trash"/></svg>{{tr "Delete…"}}</summary>
+            <summary class="btn ghost danger"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#ui-trash"/></svg>{{tr "Delete…"}}</summary>
             <span>{{tr "Delete"}} <strong>{{.Path}}</strong>{{tr "? Its name will stop resolving."}}</span>
             <button form="delete-{{.Path}}" class="btn danger">{{tr "Yes, delete"}}</button>
           </details>
@@ -40,9 +41,11 @@
   </li>
   {{end}}
 </ul>
-<p id="no-match" class="empty" hidden>{{tr "No device matches that filter."}}</p>
+<div role="status"><p id="no-match" class="empty" hidden>{{tr "No device matches that filter."}}</p></div>
+</div>
 {{else}}
 <div class="empty">
+  <svg class="i" aria-hidden="true"><use href="/static/icons.svg#router"/></svg>
   <p><strong>{{tr "No devices yet."}}</strong></p>
   <p><a href="/add">{{tr "Add one"}}</a> {{tr "and it'll answer as"}} <code>{{tr "NAME."}}{{.Domain}}</code> {{tr "straight away."}}</p>
 </div>

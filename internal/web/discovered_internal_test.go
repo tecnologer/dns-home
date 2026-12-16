@@ -43,6 +43,9 @@ func TestWebAddPageListsTheNetwork(t *testing.T) {
 
 	_, body := web.get(addPage)
 	assert.Contains(t, body, nearbyList)
+	assert.Contains(t, body, `aria-label="Refresh"`)
+	assert.Contains(t, body, `aria-label="Use"`)
+	assert.Contains(t, body, `aria-label="Ignore"`)
 	assert.Contains(t, body, `/discovered/`+phoneMAC+`/ignore`)
 	assert.NotContains(t, body, `/discovered/`+plugMAC+`/ignore`, "a registered device isn't offered")
 	assert.Contains(t, body, "Private address")
@@ -68,7 +71,7 @@ func TestWebAddPageDisconnected(t *testing.T) {
 	assert.Contains(t, body, `<details class="disconnected">`)
 	assert.Contains(t, body, "Disconnected devices (1)")
 	assert.Contains(t, body, "192.168.0.152")
-	assert.Regexp(t, `(?i)/add\?discovered=`+url.QueryEscape(phoneMAC)+"#details", body)
+	assert.Regexp(t, `(?i)/add\?discovered=`+url.QueryEscape(phoneMAC)+"#device-name", body)
 
 	_, body = web.get("/")
 	assert.Contains(t, body, "1 new on your network")
@@ -113,6 +116,7 @@ func TestWebAddPagePrefill(t *testing.T) {
 			require.Equal(t, http.StatusOK, resp.StatusCode)
 
 			if test.wantPrefill {
+				assert.Contains(t, body, `<input id="device-name" name="name"`)
 				assert.Contains(t, body, `name="target" value="`+test.mac+`"`)
 				assert.Contains(t, body, "private Wi-Fi address, which may change")
 			} else {
@@ -154,7 +158,7 @@ func TestWebDiscoveredForget(t *testing.T) {
 
 	_, body := web.get(addPage)
 	assert.Contains(t, body, "/discovered/"+phoneMAC+"/forget")
-	assert.Contains(t, body, ">Forget</button>")
+	assert.Contains(t, body, `aria-label="Forget"`)
 	assert.NotContains(t, body, "/discovered/"+phoneMAC+"/ignore")
 	assert.Contains(t, body, "/discovered/"+plugMAC+"/ignore")
 
@@ -190,6 +194,7 @@ func TestWebDiscoveredIgnore(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode, body)
 	assert.Equal(t, addPage, resp.Request.URL.Path)
 	assert.Contains(t, body, "Ignored (1)")
+	assert.Contains(t, body, `aria-label="Unhide"`)
 	assert.Contains(t, body, `/discovered/`+phoneMAC+`/unignore`)
 	assert.Equal(t, []string{phoneMAC}, web.ui.store.Snapshot().Ignored)
 

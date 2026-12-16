@@ -1,8 +1,6 @@
 {{template "top" .}}
 <div class="page-head"><div><h1>{{tr "Settings"}}</h1></div></div>
 
-{{if .Latest}}{{template "about" .}}{{end}}
-
 <form method="post" action="/settings/language" class="card">
   {{template "language" .}}
   <div class="form-actions"><button class="btn primary">{{tr "Save language"}}</button></div>
@@ -34,12 +32,14 @@
     <div><dt>{{tr "Answered from cache"}}</dt><dd>{{.FromPiShare}}</dd></div>
     <div><dt>{{tr "Asked a second server"}}</dt><dd>{{.HedgedShare}}</dd></div>
   </dl>
+  <div class="server-list" role="region" aria-label="{{tr "DNS health"}}" tabindex="0">
   <table class="stats">
     <thead><tr><th>{{tr "Server"}}</th><th>{{tr "Typical"}}</th><th>{{tr "Answered"}}</th><th>{{tr "Failed"}}</th><th>{{tr "Status"}}</th></tr></thead>
     <tbody>
     {{range .Rows}}<tr><td>{{.Name}}</td><td>{{.Latency}}</td><td>{{.Answered}}</td><td>{{.Failed}}</td><td>{{if .NotResponding}}<span class="pill off">{{tr "Not responding"}}</span>{{else if .IsSlow}}<span class="pill off">{{tr "Slow"}}</span>{{end}}</td></tr>
     {{end}}</tbody>
   </table>
+  </div>
 </section>
 {{end}}
 
@@ -64,10 +64,6 @@
   <div class="form-actions"><button class="btn primary">{{tr "Change password"}}</button></div>
 </form>
 
-{{if not .Latest}}{{template "about" .}}{{end}}
-{{template "bottom"}}
-
-{{define "about"}}
 <section class="card">
   <h2>{{tr "About"}}</h2>
   <div class="version-row">
@@ -77,4 +73,4 @@
   </div>
   {{if and .Latest (not .CanUpdate)}}<p class="alert ok">{{tr "Version"}} <code>{{.Latest}}</code> {{tr "is available. On the server, run"}} <code>sudo dns-home update</code>.</p>{{end}}
 </section>
-{{end}}
+{{template "bottom"}}

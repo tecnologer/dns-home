@@ -162,6 +162,7 @@
     "Lookups for names that aren't devices, since the last restart,": "Consultas de nombres externos desde el último reinicio,",
     "MAC address must have 6 bytes, like aa:bb:cc:dd:ee:ff": "la dirección MAC debe tener 6 bytes, como aa:bb:cc:dd:ee:ff",
     "Main": "Principal",
+    "Skip to content": "Saltar al contenido",
     "Match system": "Usar el tema del sistema",
     "Measured from this server": "Medición desde este servidor",
     "NAME": "NOMBRE",

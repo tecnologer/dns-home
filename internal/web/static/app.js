@@ -86,16 +86,18 @@
       const rows = document.querySelectorAll(".device");
       const empty = document.querySelector("#no-match");
       filter.closest(".search").hidden = false;
-      filter.addEventListener("input", () => {
+      const applyFilter = () => {
         const query = filter.value.trim().toLowerCase();
         let shown = 0;
         for (const row of rows) {
-          const match = row.dataset.search.includes(query);
+          const match = row.dataset.search.toLowerCase().includes(query);
           row.hidden = !match;
           if (match) shown++;
         }
         empty.hidden = shown > 0;
-      });
+      };
+      filter.addEventListener("input", applyFilter);
+      window.addEventListener("pageshow", applyFilter);
     }
 
     for (const identity of document.querySelectorAll(".identity")) deviceForm(identity.closest("form"));
@@ -228,6 +230,7 @@
     const current = pick.querySelector(".current");
     const file = pick.querySelector("input[name=icon_file]");
     const name = form.querySelector("input[name=name]");
+    if (name.id === "device-name" && location.hash === "#device-name") name.focus({ preventScroll: true });
     const rows = form.querySelector(".app-rows");
     const saved = { current: current.innerHTML, rows: rows.innerHTML };
     const close = () => {
@@ -282,7 +285,7 @@
     name.addEventListener("input", () => {
       const value = name.value.trim().toLowerCase();
       for (const face of form.querySelectorAll(".face.auto")) {
-        face.className = value ? `face auto hue-${hue(value)}` : "face auto empty";
+        face.className = value ? `face auto hue-${hue(value)}` : "face auto placeholder";
         if (value) face.textContent = [...value][0].toUpperCase();
         else face.replaceChildren(...placeholder());
       }
