@@ -166,7 +166,7 @@ Protege el acceso a `/var/lib/dns-home/`. Contiene `state.json` (dispositivos, c
 
 ### Actualizar
 
-En **Configuración**, pulsa **Buscar actualizaciones** y, si hay una disponible, **Actualizar a** seguido de la versión. También puedes usar la terminal.
+En **Configuración**, pulsa **Buscar actualizaciones**. Si hay una versión nueva, la tarjeta de versión aparece al principio de la página. Pulsa **Actualizar a** seguido de la versión para iniciar la instalación. Si falta la unidad de actualización de systemd, usa la terminal.
 
 ```sh
 dns-home update --check

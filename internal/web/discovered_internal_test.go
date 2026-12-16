@@ -51,6 +51,38 @@ func TestWebAddPageListsTheNetwork(t *testing.T) {
 	assert.Contains(t, body, `<span class="count" title="1 new on your network">1`, "the Add device button says how many are waiting")
 }
 
+func TestWebAddPageDisconnected(t *testing.T) {
+	t.Parallel()
+
+	neighbours := testNeighbours()
+	web := startWebDiscovering(t, neighbours)
+	web.setupAdmin()
+
+	_, body := web.get(addPage)
+	assert.NotContains(t, body, "Disconnected devices")
+
+	delete(neighbours, phoneMAC)
+	web.ui.discover.Refresh(t.Context())
+
+	_, body = web.get(addPage)
+	assert.Contains(t, body, `<details class="disconnected">`)
+	assert.Contains(t, body, "Disconnected devices (1)")
+	assert.Contains(t, body, "192.168.0.152")
+	assert.Regexp(t, `(?i)/add\?discovered=`+url.QueryEscape(phoneMAC)+"#details", body)
+
+	_, body = web.get("/")
+	assert.Contains(t, body, "1 new on your network")
+
+	_, body = web.get(addPage + "?discovered=" + url.QueryEscape(phoneMAC))
+	assert.Contains(t, body, `name="target" value="`+phoneMAC+`"`)
+
+	web.post("/devices", url.Values{"name": {"phone"}, "target": {phoneMAC}})
+
+	_, body = web.get(addPage)
+	assert.NotContains(t, body, "Disconnected devices")
+	assert.NotContains(t, body, phoneMAC)
+}
+
 func TestWebAddPagePrefill(t *testing.T) {
 	t.Parallel()
 
@@ -107,6 +139,45 @@ func TestWebDiscoveredScan(t *testing.T) {
 
 	resp, _ = plain.get("/discovered")
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode, "no discovery")
+}
+
+func TestWebDiscoveredForget(t *testing.T) {
+	t.Parallel()
+
+	neighbours := testNeighbours()
+	web := startWebDiscovering(t, neighbours)
+	web.setupAdmin()
+
+	addr := neighbours[phoneMAC]
+	delete(neighbours, phoneMAC)
+	web.ui.discover.Refresh(t.Context())
+
+	_, body := web.get(addPage)
+	assert.Contains(t, body, "/discovered/"+phoneMAC+"/forget")
+	assert.Contains(t, body, ">Forget</button>")
+	assert.NotContains(t, body, "/discovered/"+phoneMAC+"/ignore")
+	assert.Contains(t, body, "/discovered/"+plugMAC+"/ignore")
+
+	resp, body := web.post("/discovered/"+phoneMAC+"/forget", nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.NotContains(t, body, phoneMAC)
+	assert.Empty(t, web.ui.store.Snapshot().Ignored)
+
+	neighbours[phoneMAC] = addr
+
+	web.ui.discover.Refresh(t.Context())
+
+	_, body = web.post("/discovered/"+phoneMAC+"/forget", nil)
+	assert.Contains(t, body, "/discovered/"+phoneMAC+"/ignore")
+
+	resp, _ = web.post("/discovered/invalid/forget", nil)
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+
+	plain := startWeb(t)
+	plain.setupAdmin()
+
+	resp, _ = plain.post("/discovered/"+phoneMAC+"/forget", nil)
+	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 }
 
 func TestWebDiscoveredIgnore(t *testing.T) {

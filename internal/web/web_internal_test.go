@@ -826,7 +826,7 @@ func startWebWith(t *testing.T, tlsProxy bool, dnsStats func() resolver.Stats, u
 	db, err := store.Open(filepath.Join(t.TempDir(), "state.json"))
 	require.NoError(t, err)
 
-	return serveTestWeb(t, New(db, arp.New(os.DevNull), "dev", t.TempDir(), tlsProxy, dnsStats, updateTrigger, nil))
+	return serveTestWeb(t, New(db, arp.New(os.DevNull), "dev", t.TempDir(), tlsProxy, dnsStats, func() string { return updateTrigger }, nil))
 }
 
 // startWebDiscovering starts the web UI with discovery fed by neighbours, read once now.
@@ -839,7 +839,7 @@ func startWebDiscovering(t *testing.T, neighbours map[string]netip.Addr) *webCli
 	disc := discover.New(states, func() map[string]netip.Addr { return neighbours }, func(context.Context) string { return "" })
 	disc.Refresh(t.Context())
 
-	return serveTestWeb(t, New(states, arp.New(os.DevNull), "dev", t.TempDir(), false, nil, "", disc))
+	return serveTestWeb(t, New(states, arp.New(os.DevNull), "dev", t.TempDir(), false, nil, func() string { return "" }, disc))
 }
 
 // serveTestWeb serves web over TLS with fakes in place of everything that leaves the machine.

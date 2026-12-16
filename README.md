@@ -168,7 +168,7 @@ Keep `/var/lib/dns-home/` private. It contains `state.json` (devices, settings a
 
 ### Update
 
-In **Settings**, select **Check for updates**, then **Update to** followed by the available version. You can also run these commands.
+In **Settings**, select **Check for updates**. If a newer release is available, the **About** card moves to the top. Select **Update to** followed by the version to start installation. If the systemd update unit is missing, use the terminal instead.
 
 ```sh
 dns-home update --check

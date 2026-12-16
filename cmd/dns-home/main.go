@@ -178,7 +178,8 @@ func serve(ctx context.Context, cmd *cli.Command) error {
 	go disc.Run(ctx)
 
 	webUI := web.New(
-		states, neigh, version, filepath.Join(dir, "icons"), tlsProxyAddr != "", dnsResolver.Stats, service.UpdateTrigger(dir),
+		states, neigh, version, filepath.Join(dir, "icons"), tlsProxyAddr != "", dnsResolver.Stats,
+		func() string { return service.UpdateTrigger(dir) },
 		disc,
 	)
 	go webUI.CheckUpdates(ctx)

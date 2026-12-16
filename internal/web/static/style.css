@@ -143,7 +143,7 @@ textarea { resize: vertical; }
 .mode { font-size: .8rem; }
 .device .panel { margin: 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; }
 
-/* Discovered devices: online but not registered. */
+/* Discovered devices: active and recently disconnected. */
 .nearby-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .nearby-head h2 { margin: 0; }
 .nearby > .hint { margin: 6px 0 12px; }
@@ -155,8 +155,11 @@ textarea { resize: vertical; }
 .found > li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 16px; padding: 10px 18px; }
 .found > li + li { border-top: 1px solid var(--line); }
 .found .actions { display: inline-flex; gap: 6px; }
-.ignored { margin-top: 12px; }
-.ignored > summary { color: var(--muted); font-weight: 550; margin-bottom: 8px; }
+.ignored, .disconnected { margin-top: 12px; }
+.disconnected > summary { list-style: disclosure-closed inside; }
+.disconnected[open] > summary { list-style-type: disclosure-open; }
+.disconnected > summary::-webkit-details-marker { display: inline; }
+.ignored > summary, .disconnected > summary { color: var(--muted); font-weight: 550; margin-bottom: 8px; }
 
 .pill { display: inline-block; padding: 2px 9px; border-radius: 99px; font-size: .78rem; font-weight: 600; background: var(--sunken); color: var(--muted); }
 .pill.on { background: var(--ok-soft); color: var(--ok); }

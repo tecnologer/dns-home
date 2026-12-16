@@ -624,3 +624,43 @@ func TestWebPasswordChangeRejects(t *testing.T) {
 		})
 	}
 }
+
+func TestWebSettingsManualUpdate(t *testing.T) {
+	t.Parallel()
+
+	web := startWeb(t)
+	web.setupAdmin()
+	web.ui.version = "v0.0.8"
+	web.ui.latestRelease = func(context.Context, string) (string, error) {
+		return "v0.0.9", nil
+	}
+
+	trigger := filepath.Join(t.TempDir(), "update-requested")
+	installed := false
+	web.ui.updateTrigger = func() string {
+		if installed {
+			return trigger
+		}
+
+		return ""
+	}
+
+	_, body := web.get("/settings")
+	require.Contains(t, body, "Check for updates")
+
+	installed = true
+	resp, body := web.post("/settings/check-update", nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Contains(t, body, "Update to v0.0.9")
+	assert.Less(t, strings.Index(body, "Update to v0.0.9"), strings.Index(body, "/settings/language"))
+	assert.NoFileExists(t, trigger)
+
+	resp, body = web.post("/settings/update", nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Contains(t, body, "Update started.")
+	assert.FileExists(t, trigger)
+
+	installed = false
+	resp, _ = web.post("/settings/update", nil)
+	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+}

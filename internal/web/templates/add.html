@@ -28,16 +28,7 @@
 
 {{define "discovered"}}
 {{if .Discovered}}
-<ul class="found">
-  {{range .Discovered}}
-  <li>
-    <span class="who"><span class="title"><strong>{{or .Name (tr "Unnamed")}}</strong>{{if .Random}}<span class="pill" title="{{tr "A private Wi-Fi address, which the device may change"}}">{{tr "Private address"}}</span>{{end}}</span></span>
-    <span class="net"><code>{{.Addr}}</code><code class="mac">{{.MAC}}</code></span>
-    <span class="actions"><a class="btn ghost" href="/add?discovered={{.MAC}}#details">{{tr "Use"}}</a><button form="ignore-{{.MAC}}" class="btn ghost">{{tr "Ignore"}}</button></span>
-    <form id="ignore-{{.MAC}}" method="post" action="/discovered/{{.MAC}}/ignore" hidden></form>
-  </li>
-  {{end}}
-</ul>
+{{template "found-devices" .Discovered}}
 {{else}}
 <p class="empty">{{tr "No new devices on your network."}}</p>
 {{end}}
@@ -56,4 +47,26 @@
   </ul>
 </details>
 {{end}}
+{{with .Disconnected}}
+<details class="disconnected">
+  <summary>{{tr "Disconnected devices"}} ({{len .}})</summary>
+  <p class="hint">{{tr "Seen in the last 24 hours. The IP shown is the last known address. Devices are added by MAC."}}</p>
+  {{template "found-devices" .}}
+</details>
+{{end}}
+{{end}}
+
+{{define "found-devices"}}
+<ul class="found">
+  {{range .}}
+  <li>
+    <span class="who"><span class="title"><strong>{{or .Name (tr "Unnamed")}}</strong>{{if .Random}}<span class="pill" title="{{tr "A private Wi-Fi address, which the device may change"}}">{{tr "Private address"}}</span>{{end}}</span></span>
+    <span class="net"><code>{{.Addr}}</code><code class="mac">{{.MAC}}</code></span>
+    <span class="actions"><a class="btn ghost" href="/add?discovered={{.MAC}}#details">{{tr "Use"}}</a>
+      <button form="action-{{.MAC}}" class="btn ghost">{{if .Disconnected}}{{tr "Forget"}}{{else}}{{tr "Ignore"}}{{end}}</button>
+    </span>
+    <form id="action-{{.MAC}}" method="post" action="/discovered/{{.MAC}}/{{if .Disconnected}}forget{{else}}ignore{{end}}" hidden></form>
+  </li>
+  {{end}}
+</ul>
 {{end}}

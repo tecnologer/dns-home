@@ -74,20 +74,20 @@ type Web struct {
 	speed   speedTest
 	// lanIP is this machine's address on the router's network (cert.LANIP).
 	lanIP func(ctx context.Context) string
-	// updateTrigger is the file that starts `dns-home update` when created; "" means it can't.
-	updateTrigger string
+	// updateTrigger returns the file that starts `dns-home update` when created; "" means it can't.
+	updateTrigger func() string
 	// discover lists unregistered devices on the LAN; nil hides the Discovered section.
 	discover *discover.Discoverer
 }
 
 // New returns the web UI. version is shown on the settings page; iconDir holds uploaded device
 // icons; tlsProxy is whether the TLS proxy runs, so HTTPS links need no port; dnsStats feeds
-// the DNS health card, which is hidden when it's nil; creating updateTrigger starts an update
+// the DNS health card, which is hidden when it's nil; updateTrigger returns the path to create to start an update
 // (see service.UpdateTrigger), and "" hides the Update button; disc feeds the Discovered
 // section, which is hidden when it's nil.
 func New(
 	states *store.Store, neigh *arp.NeighbourTable, version, iconDir string, tlsProxy bool, dnsStats func() resolver.Stats,
-	updateTrigger string, disc *discover.Discoverer,
+	updateTrigger func() string, disc *discover.Discoverer,
 ) *Web {
 	return &Web{
 		discover:      disc,
@@ -144,6 +144,7 @@ func (web *Web) Handler() http.Handler {
 	mux.HandleFunc("POST /devices/{name}", web.auth(web.deviceEdit))
 	mux.HandleFunc("POST /devices/{name}/delete", web.auth(web.deviceDelete))
 	mux.HandleFunc("POST /devices/{name}/refresh", web.auth(web.deviceRefresh))
+	mux.HandleFunc("POST /discovered/{mac}/forget", web.auth(web.discoveredForget))
 	mux.HandleFunc("POST /discovered/{mac}/ignore", web.auth(web.discoveredIgnore))
 	mux.HandleFunc("POST /discovered/{mac}/unignore", web.auth(web.discoveredUnignore))
 	mux.HandleFunc("GET /settings", web.auth(web.settingsGet))
@@ -874,19 +875,20 @@ func (web *Web) renderSettings(writer http.ResponseWriter, status int, errMsg, s
 	web.render(writer, status, "settings.html", map[string]any{
 		"Title": "Settings", "Nav": true, "Error": errMsg, "Msg": msg, "Warnings": warnings,
 		"Domain": shown.Domain, "Upstreams": shown.Upstreams,
-		"Version": web.version, "Latest": latest, "Health": card, "CanUpdate": web.updateTrigger != "",
+		"Version": web.version, "Latest": latest, "Health": card, "CanUpdate": latest != "" && web.updateTrigger() != "",
 	})
 }
 
 // updatePost asks systemd to run `dns-home update`, which checks the release's signature and
 // rolls back if the new version doesn't start.
 func (web *Web) updatePost(writer http.ResponseWriter, req *http.Request) {
-	if web.updateTrigger == "" {
+	trigger := web.updateTrigger()
+	if trigger == "" {
 		http.NotFound(writer, req)
 		return
 	}
 
-	err := os.WriteFile(web.updateTrigger, nil, triggerPerm)
+	err := os.WriteFile(trigger, nil, triggerPerm)
 	if err != nil {
 		web.renderSettings(writer, http.StatusInternalServerError, fmt.Sprintf(i18n.T("starting the update: %v"), err), "", nil)
 		return

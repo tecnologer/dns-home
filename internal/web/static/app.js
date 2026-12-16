@@ -202,7 +202,10 @@
         } else if (!resp.ok) {
           status.textContent = tr("Couldn't refresh the device list. Try again.");
         } else {
-          list.innerHTML = await resp.text();
+          const html = await resp.text();
+          const expanded = list.querySelector(".disconnected[open]");
+          list.innerHTML = html;
+          if (expanded) list.querySelector(".disconnected")?.setAttribute("open", "");
           status.textContent = tr("Device list updated.");
         }
       } catch {

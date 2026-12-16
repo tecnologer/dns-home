@@ -62,24 +62,52 @@ func (web *Web) addDiscovered(data map[string]any, state store.State) {
 		return
 	}
 
-	shown, ignored := discover.Pending(web.discover.Hosts(), state)
-	data["Discovery"], data["Discovered"], data["Ignored"] = true, shown, ignored
+	shown, ignored := discover.Pending(web.discover.RecentHosts(), state)
+
+	var active, disconnected []discover.Host
+
+	for _, host := range shown {
+		if host.Disconnected {
+			disconnected = append(disconnected, host)
+		} else {
+			active = append(active, host)
+		}
+	}
+
+	data["Discovery"], data["Discovered"], data["Ignored"] = true, active, ignored
+	data["Disconnected"] = disconnected
 }
 
 // discoveredDevice is the add form prefilled with the discovered device with this MAC, or an
-// empty form if it isn't on the network (anymore).
+// empty form if it has expired.
 func (web *Web) discoveredDevice(mac string) deviceInput {
 	if web.discover == nil {
 		return deviceInput{}
 	}
 
-	for _, host := range web.discover.Hosts() {
+	for _, host := range web.discover.RecentHosts() {
 		if host.MAC == mac {
 			return deviceInput{Name: store.SuggestName(host.Name), Target: host.MAC, Private: host.Random}
 		}
 	}
 
 	return deviceInput{}
+}
+
+func (web *Web) discoveredForget(writer http.ResponseWriter, req *http.Request) {
+	if web.discover == nil {
+		http.NotFound(writer, req)
+		return
+	}
+
+	mac, err := store.NormalizeMAC(req.PathValue("mac"))
+	if err != nil {
+		web.renderAdd(writer, http.StatusBadRequest, err.Error(), "", deviceInput{})
+		return
+	}
+
+	web.discover.Forget(mac)
+	http.Redirect(writer, req, addPage, http.StatusSeeOther)
 }
 
 func (web *Web) discoveredIgnore(writer http.ResponseWriter, req *http.Request) {
